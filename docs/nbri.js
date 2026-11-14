@@ -34,13 +34,21 @@ const NBRI_TALK = {
 };
 
 function nbriFactor(k) { return NBRI_FACTORS.find(f => f[0] === k) || NBRI_OTHER; }
-function nbriLabel(f) { return f.k === 'other' ? [f.t || NBRI_OTHER[1], f.t || NBRI_OTHER[2]] : nbriFactor(f.k).slice(1, 3); }
+// The candidate's own words, or the suggestion's English and Chinese when they tapped one unchanged.
+function nbriLabel(f) {
+  if (f.k && f.k !== 'other' && (!f.t || f.t === nbriFactor(f.k)[1])) return nbriFactor(f.k).slice(1, 3);
+  const t = f.t || NBRI_OTHER[1];
+  return [t, t];
+}
 
 function nbriSummary(n) {
   if (!n || !Array.isArray(n.top)) return null;
   const rows = n.top.map((f, i) => Object.assign({rank: i + 1, label: nbriLabel(f), gap: f.ideal - f.cur}, f));
   const biggest = rows.slice().sort((a, b) => b.gap - a.gap || a.rank - b.rank)[0];
-  return {rows, biggest, more: n.more, picked: n.picked || [], other: n.other || ''};
+  const tops = rows.map(r => r.label[0].toLowerCase());
+  const others = Array.isArray(n.list) && n.list.length ? n.list.filter(t => !tops.includes(String(t).toLowerCase()))
+    : (n.picked || []).filter(k => !n.top.some(f => f.k === k)).map(k => nbriFactor(k)[1]);
+  return {rows, biggest, more: n.more, others};
 }
 
 const NBRI_MORE = {yes: ['Yes, wants to know more', '想进一步了解'], maybe: ['Maybe', '可能'], no: ['Not now', '暂时不用']};

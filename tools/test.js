@@ -60,7 +60,28 @@ const sub = submission({invite: inv.id});
 check('candidate submits through the invite', () => assert.deepEqual(call(sub), {ok: true}));
 check('a retried submission is not duplicated', () => { call(sub); assert.equal(call({op: 'sync', key: ali.key}).candidates.length, 1); });
 check('the invite is marked done', () => assert.equal(call({op: 'invite', id: inv.id}).used, true));
-check('an older form without NBRI is still accepted', () => assert.deepEqual(call(submission({id: 'oldform00001', nbri: null})), {ok: true}));
+check('Part 1 (CFG only) is accepted on its own', () => assert.deepEqual(call(submission({id: 'oldform00001', nbri: null})), {ok: true}));
+const own = {list: ['Freedom of time', 'Money and financial freedom', 'Help my parents', 'Travel'], more: 'maybe', top: [
+  {k: '', t: 'Help my parents', cur: 2, ideal: 10, why: 'No savings', ten: 'Parents retire'},
+  {k: 'money', t: 'Money and financial freedom', cur: 4, ideal: 9},
+  {k: '', t: 'Freedom of time', cur: 3, ideal: 10}]};
+check('Part 2 is added to the same record later', () => {
+  assert.deepEqual(call({op: 'nbri', id: 'oldform00001', nbri: own}), {ok: true});
+  const c = call({op: 'sync', key: gm.key}).candidates.find(x => x.id === 'oldform00001');
+  assert.equal(c.nbri.top[0].t, 'Help my parents'); assert.equal(c.nbri.list.length, 4);
+});
+check('Part 2 is saved only once', () => {
+  call({op: 'nbri', id: 'oldform00001', nbri: Object.assign({}, own, {more: 'no'})});
+  assert.equal(call({op: 'sync', key: gm.key}).candidates.find(x => x.id === 'oldform00001').nbri.more, 'maybe');
+});
+check('Part 2 for an unknown candidate is refused', () => assert.equal(call({op: 'nbri', id: 'nobody000001', nbri: own}).error, 'not_found'));
+check('own-words factors cannot repeat', () => assert.equal(call(submission({nbri: Object.assign({}, own, {top: [own.top[0], own.top[0], own.top[2]]})})).error, 'invalid_request'));
+check('own-words labels show as typed, suggestions in both languages', () => {
+  const s = N.nbriSummary(JSON.parse(JSON.stringify(own)));
+  assert.deepEqual(s.rows[0].label, ['Help my parents', 'Help my parents']);
+  assert.deepEqual(s.rows[1].label, ['Money and financial freedom', '收入与财务自由']);
+  assert.deepEqual(s.others, ['Travel']);
+});
 check('a broken NBRI is refused', () => assert.equal(call(submission({nbri: {top: 'x'}})).error, 'invalid_request'));
 check('NBRI needs exactly three factors', () => assert.equal(call(submission({nbri: Object.assign({}, nbri, {top: nbri.top.slice(0, 2)})})).error, 'invalid_request'));
 check('NBRI levels must be 1 to 10', () => assert.equal(call(submission({nbri: Object.assign({}, nbri, {top: [Object.assign({}, nbri.top[0], {cur: 11}), nbri.top[1], nbri.top[2]]})})).error, 'invalid_request'));

@@ -175,3 +175,7 @@ a.btn.primary { color: var(--stamp-ink); }
 @media (max-width: 480px) { .chips { grid-template-columns: 1fr; } }
 
 .toc { border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r); font-size: 13px; padding: 4px 8px; min-height: 32px; white-space: nowrap; }
+.own { flex-wrap: nowrap; }
+.own .num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--rule-2); flex: none; font-size: 14px; }
+.own input { border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r); padding: 8px 10px; min-height: 42px; min-width: 0; }
+.pick.idea:disabled { opacity: .55; }

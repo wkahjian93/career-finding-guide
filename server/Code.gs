@@ -1,5 +1,6 @@
 /* Career Finding Guide server (Google Apps Script).
-   Candidates fill in the CFG and the NBRI through an agent's invite link. Agents sign in with the
+   Candidates fill in the CFG through an agent's invite link and submit it; the NBRI (career wishes)
+   is optional and saved onto the same record afterwards. Agents sign in with the
    team code, their name and a PIN, and see only their own candidates. Leaders (UM, GM) see everyone.
 
    Script properties (Project Settings > Script properties):
@@ -38,6 +39,7 @@ function handle(q) {
   switch (q.op) {
     case 'invite': return inviteInfo(q);
     case 'submit': return locked(function () { return submit(q); });
+    case 'nbri': return locked(function () { return addNbri(q); });
     case 'result': return sharedResult(q);
     case 'signup': return locked(function () { return signup(q); });
     case 'signin': return signin(q);
@@ -209,19 +211,28 @@ function underDailyLimit() {
   setProp('day', day); setProp('used', used + 1);
 }
 function int(v, lo, hi) { var n = +v; if (!(n % 1 === 0 && n >= lo && n <= hi)) fail('invalid_request'); return n; }
+// Each top factor is the candidate's own words (t), optionally tagged with a suggestion key (k).
 function cleanNbri(n) {
   if (!n || typeof n !== 'object' || !Array.isArray(n.top) || n.top.length !== 3) fail('invalid_request');
   var seen = {}, top = n.top.map(function (f) {
     f = f || {};
-    if (NBRI_KEYS.indexOf(f.k) < 0 || seen[f.k]) fail('invalid_request');
-    seen[f.k] = 1;
-    var t = f.k === 'other' ? str(f.t, 60) : '';
-    if (f.k === 'other' && !t) fail('invalid_request');
-    return {k: f.k, t: t, cur: int(f.cur, 1, 10), ideal: int(f.ideal, 1, 10), why: str(f.why, 500), ten: str(f.ten, 500)};
+    var k = NBRI_KEYS.indexOf(f.k) >= 0 ? f.k : '', t = str(f.t, 60), key = (t || k).toLowerCase();
+    if (!t && (!k || k === 'other')) fail('invalid_request');
+    if (seen[key]) fail('invalid_request');
+    seen[key] = 1;
+    return {k: k, t: t, cur: int(f.cur, 1, 10), ideal: int(f.ideal, 1, 10), why: str(f.why, 500), ten: str(f.ten, 500)};
   });
+  var list = (Array.isArray(n.list) ? n.list : []).map(function (s) { return str(s, 60); }).filter(String).slice(0, 10);
   var picked = (Array.isArray(n.picked) ? n.picked : []).filter(function (k) { return NBRI_KEYS.indexOf(k) >= 0; }).slice(0, NBRI_KEYS.length);
   if (['yes', 'maybe', 'no'].indexOf(n.more) < 0) fail('invalid_request');
-  return JSON.stringify({top: top, picked: picked, other: str(n.other, 60), more: n.more});
+  return JSON.stringify({top: top, list: list, picked: picked, other: str(n.other, 60), more: n.more});
+}
+// Part 2 arrives after the CFG; it is saved once onto the candidate's record.
+function addNbri(q) {
+  var c = /^[\w-]{8,40}$/.test(String(q.id || '')) ? find('candidates', q.id) : null;
+  if (!c) fail('not_found');
+  if (!c.nbri) { c.nbri = cleanNbri(q.nbri); put('candidates', c); }
+  return {ok: true};
 }
 function submit(q) {
   if (q.website) return {ok: true};   // hidden field only bots fill in

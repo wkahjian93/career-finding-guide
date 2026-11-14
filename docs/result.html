@@ -46,7 +46,7 @@ function nbriPart(n) {
   return `<div class="card stack">
     <h2>${both('What matters most to you', '对你最重要的事')}</h2>
     ${w.rows.map(r => `<div class="wish">
-      <div class="row"><b class="grow">#${r.rank} ${esc(r.label[0])}<span class="zh">${esc(r.label[1])}</span></b></div>
+      <div class="row"><b class="grow">#${r.rank} ${esc(r.label[0])}${r.label[1] !== r.label[0] ? `<span class="zh">${esc(r.label[1])}</span>` : ''}</b></div>
       <div class="row small"><span class="grow">${both('Today', '现在')}</span><b>${r.cur} / 10</b></div>
       <div class="lv"><span style="width:${r.cur * 10}%" class="now"></span></div>
       <div class="row small"><span class="grow">${both('Your ideal', '你的理想')}</span><b>${r.ideal} / 10</b></div>

@@ -256,7 +256,7 @@ function personRow(c) {
   const from = leader() ? (c.agent ? memberName(c.agent) : L('Unassigned', '未分配')) : '';
   return `<button class="person" data-id="${esc(c.id)}">
     <span class="grow"><span class="name">${esc(c.name)}</span><span class="muted small" style="display:block">${L('Age', '年龄')} ${esc(c.age)} · ${esc(day(c.at))}${from ? ' · ' + esc(from) : ''}</span>
-      <span class="row" style="gap:4px;margin-top:4px">${statusChip(c.status)}${c.wish && c.wish.more === 'yes' ? `<span class="chip strong">${L('Wants to know more', '想了解更多')}</span>` : ''}</span></span>
+      <span class="row" style="gap:4px;margin-top:4px">${statusChip(c.status)}${!c.wish ? `<span class="chip low">${L('CFG only', '只有 CFG')}</span>` : c.wish.more === 'yes' ? `<span class="chip strong">${L('Wants to know more', '想了解更多')}</span>` : ''}</span></span>
     <span style="text-align:right"><span class="code">${c.score.code}</span><br>${chip(c.comment.band)}</span>
   </button>`;
 }
@@ -314,8 +314,8 @@ function bars(cur, ideal) {
 }
 function wishCard(c) {
   const w = c.wish;
-  if (!w) return `<div class="card stack"><h2>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</h2><p class="muted">${L('Answered before career wishes were added to the form.', '此候选人作答时表格还没有职涯心愿部分。')}</p></div>`;
-  const others = w.picked.filter(k => !c.nbri.top.some(f => f.k === k)).map(k => T(nbriFactor(k).slice(1, 3))).concat(w.other && !c.nbri.top.some(f => f.k === 'other') ? [w.other] : []);
+  if (!w) return `<div class="card stack"><h2>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</h2><p class="muted">${L('Not done yet. They submitted Part 1 (CFG) only. They can add Part 2 by opening the same link again on the same phone.', '尚未填写。对方只提交了第一部分（CFG），在同一部手机再次打开同一个链接即可补上第二部分。')}</p></div>`;
+  const others = w.others;
   return `<div class="card stack">
     <h2>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</h2>
     <p><b>${L('Wants to know more about a career that gives all three', '是否想了解能实现这三项的事业')}:</b> <span class="chip ${w.more === 'yes' ? 'strong' : w.more === 'maybe' ? 'explore' : 'low'}">${esc(T(NBRI_MORE[w.more]))}</span></p>
@@ -327,7 +327,7 @@ function wishCard(c) {
     </div>`).join('')}
     <p class="small muted">${L('Biggest gap', '差距最大')}: <b>${esc(T(w.biggest.label))}</b>. ${L('Start the conversation there.', '从这里开始对谈。')}</p>
     ${others.length ? `<p class="small"><b>${L('Also important to them', '其他重要的项目')}:</b> ${others.map(esc).join(', ')}</p>` : ''}
-    <h3>${L('Talking points', '对谈要点')}</h3>${bullets(w.rows.map(r => NBRI_TALK[r.k]))}
+    <h3>${L('Talking points', '对谈要点')}</h3>${bullets([...new Set(w.rows.map(r => NBRI_TALK[r.k] || NBRI_TALK.other))])}
   </div>`;
 }
 function assessCard(c) {
