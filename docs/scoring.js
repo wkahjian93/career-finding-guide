@@ -152,3 +152,27 @@ function cfgComment(s, meta) {
 }
 
 if (typeof module !== 'undefined') module.exports = {CFG_RULES, CFG_NAMES, CFG_BANDS, CFG_RING, cfgScore, cfgBand, cfgComment, iachan, hexDistance};
+
+/* The RIASEC hexagon as an SVG string. highlight: letters drawn in the accent colour. */
+function cfgHexagon(s, highlight, label) {
+  const c = 150, r = 100, pt = (i, k) => {
+    const a = (-90 + i * 60) * Math.PI / 180;
+    return [+(c + r * k * Math.cos(a)).toFixed(1), +(c + r * k * Math.sin(a)).toFixed(1)];
+  };
+  const poly = f => CFG_RING.split('').map((t, i) => pt(i, f(t)).join(',')).join(' ');
+  const grid = [.25, .5, .75, 1].map(k => `<polygon points="${poly(() => k)}" fill="none" stroke="var(--rule)"/>`).join('');
+  const labels = CFG_RING.split('').map((t, i) => { const [x, y] = pt(i, 1.24); return `<text x="${x}" y="${y}" class="${highlight.includes(t) ? 't' : ''}">${t} ${s.types[t].pct}%</text>`; }).join('');
+  const text = CFG_RING.split('').map(t => t + ' ' + s.types[t].pct + '%').join(', ');
+  return `<svg class="hex" viewBox="0 0 300 300" role="img" aria-label="${label}: ${text}">${grid}<polygon points="${poly(t => Math.max(.03, s.types[t].pct / 100))}" fill="var(--stamp)" fill-opacity=".22" stroke="var(--stamp)" stroke-width="2"/>${labels}</svg>`;
+}
+
+/* Candidate-facing descriptions for the shared result page. No fit verdicts here. */
+const CFG_PUBLIC = {
+  R: ['You enjoy practical, hands-on work and seeing real results.', '你喜欢动手做事，看到实际成果。', 'Engineer, technician, pilot, chef, mechanic', '工程师、技术员、机师、厨师、技工'],
+  I: ['You are curious and enjoy analysing and solving problems.', '你好奇心强，喜欢分析和解决问题。', 'Scientist, doctor, analyst, programmer, researcher', '科学家、医生、分析师、程序员、研究员'],
+  A: ['You enjoy creating, expressing ideas and working with freedom.', '你喜欢创作、表达想法和自由发挥。', 'Designer, writer, musician, architect, content creator', '设计师、作家、音乐人、建筑师、内容创作者'],
+  S: ['You enjoy helping, teaching and building relationships.', '你喜欢帮助、教导他人和建立关系。', 'Teacher, nurse, counsellor, trainer, financial adviser', '老师、护士、辅导员、培训师、理财顾问'],
+  E: ['You enjoy leading, persuading and starting new things.', '你喜欢带领、说服他人和开创新事物。', 'Entrepreneur, sales leader, manager, lawyer, financial adviser', '企业家、销售领袖、经理、律师、理财顾问'],
+  C: ['You enjoy organising, accuracy and following a good system.', '你喜欢有条理、讲求准确、按良好系统办事。', 'Accountant, banker, administrator, auditor, data analyst', '会计师、银行职员、行政人员、审计师、数据分析师']
+};
+if (typeof module !== 'undefined') Object.assign(module.exports, {cfgHexagon, CFG_PUBLIC});

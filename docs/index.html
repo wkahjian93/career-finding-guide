@@ -12,6 +12,7 @@
 <main class="wrap" id="app"></main>
 <script src="config.js"></script>
 <script src="questions.js"></script>
+<script src="nbri.js"></script>
 <script>
 const API = (window.CFG_CONFIG || {}).api;
 const KEY = 'cfg.draft';
@@ -21,6 +22,7 @@ const load = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch
 const clear = () => { try { localStorage.removeItem(KEY); } catch (e) {} };
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const INVITE = (new URLSearchParams(location.search).get('i') || '').toLowerCase().replace(/[^0-9a-f]/g, '').slice(0, 16);
 
 /* One page per group of questions, so nothing long sits on a phone screen. */
 const PAGES = [];
@@ -32,48 +34,86 @@ const PAGES = [];
     parts.forEach((items, i) => { PAGES.push({section: s, first: i === 0, part: i + 1, parts: parts.length, items: items.map(q => Object.assign(q, {at: n++}))}); });
   });
 }
+/* After the CFG pages come the career wishes (NBRI): pick, rank, three factors, last question. */
+const NB = PAGES.length, NB_STEPS = 6;
 
-let st = load() || {id: id(), page: -1, name: '', contact: '', age: '', answers: {}, ms: 0};
+const fresh = () => ({id: id(), page: -1, name: '', contact: '', age: '', answers: {}, ms: 0, invite: INVITE, agent: '', referrer: '',
+  nb: {picked: [], other: '', order: [], f: {}, more: ''}});
+let st = load();
+if (!st || (INVITE && st.invite !== INVITE)) st = fresh();   // a new invite on a shared phone starts a new candidate
+if (!st.nb) st.nb = fresh().nb;
 let started = Date.now();
 function spent() { return st.ms + (Date.now() - started); }
 function keep() { st.ms = spent(); started = Date.now(); save(); }
+function go(page) { st.page = page; keep(); render(); scrollTo(0, 0); }
 
 function render() {
   if (!API) return closed();
   if (st.page < 0) return welcome();
-  if (st.page >= PAGES.length) return finish();
-  page();
+  if (st.page < NB) return page();
+  if (st.page < NB + NB_STEPS) return wishes(st.page - NB);
+  finish();
 }
 
 function closed() {
   app.innerHTML = `<div class="card stack masthead" style="margin-top:24px"><div class="brand">RE<span>DEFINE</span></div><h1>Career Finding Guide</h1><p class="notice">This form is not open yet. Please check with the person who sent you the link.<br>表格尚未开放，请联系发送链接给你的人。</p></div>`;
 }
 
+async function lookupInvite() {
+  if (!INVITE || st.agent) return;
+  try {
+    const r = await (await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({op: 'invite', id: INVITE})})).json();
+    if (r.error) { st.invite = ''; save(); if (st.page < 0) welcome(); return; }
+    st.agent = r.agent;
+    if (!st.name) st.name = r.name;
+    save();
+    if (st.page < 0) welcome();
+  } catch (e) {}
+}
+
 function welcome() {
+  const invited = st.agent ? `<p class="invited">Invited by <b>${esc(st.agent)}</b><span class="zh">由 ${esc(st.agent)} 邀请</span></p>` : '';
   app.innerHTML = `<div class="stack hero">
     <div class="card stack masthead">
       <img src="banner.svg" alt="">
       <div class="brand">RE<span>DEFINE</span></div>
       <div><h1>Career Finding Guide</h1><span class="zh">职涯探索指南</span></div>
-      <p>Discover which kinds of work suit your interests and strengths. There are no right or wrong answers, so answer honestly. It takes about 10 minutes.<span class="zh">了解哪些工作适合你的兴趣和强项。答案没有对错，请诚实作答。约需 10 分钟。</span></p>
+      ${invited}
+      <p>Discover which kinds of work suit your interests and strengths, and what you want most from your career. There are no right or wrong answers, so answer honestly. It takes about 15 minutes.<span class="zh">了解哪些工作适合你的兴趣和强项，以及你最想从事业中得到什么。答案没有对错，请诚实作答。约需 15 分钟。</span></p>
     </div>
     <form class="card stack" id="f" novalidate>
       <div class="field"><label for="n">Name 姓名</label><input id="n" autocomplete="name" maxlength="80" value="${esc(st.name)}"></div>
       <div class="field"><label for="c">Contact number 联络电话</label><input id="c" type="tel" autocomplete="tel" inputmode="tel" maxlength="20" value="${esc(st.contact)}"></div>
       <div class="field"><label for="a">Age 年龄</label><input id="a" type="text" inputmode="numeric" maxlength="2" value="${esc(st.age)}"></div>
+      ${st.invite ? '' : `<div class="field"><label for="r">Who invited you? 谁邀请你来的？</label><input id="r" maxlength="80" value="${esc(st.referrer)}"></div>`}
       <div class="trap" aria-hidden="true"><label>Website<input id="w" tabindex="-1" autocomplete="off"></label></div>
       <p class="err" id="e" role="alert"></p>
       <button class="btn primary">${Object.keys(st.answers).length ? 'Continue 继续' : 'Start 开始'}</button>
     </form></div>`;
   document.getElementById('f').onsubmit = ev => {
     ev.preventDefault();
-    const name = n.value.trim(), contact = c.value.trim(), age = a.value.trim(), e = document.getElementById('e');
+    const val = i => (document.getElementById(i) || {value: ''}).value.trim();
+    const name = val('n'), contact = val('c'), age = val('a'), e = document.getElementById('e');
     if (!name) return e.textContent = 'Please enter your name. 请填写姓名。';
     if (!/^[\d+\-\s()]{7,20}$/.test(contact)) return e.textContent = 'Please enter a valid contact number. 请填写正确的电话号码。';
     if (!/^\d{2}$/.test(age) || +age < 15) return e.textContent = 'Please enter your age. 请填写年龄。';
-    Object.assign(st, {name, contact, age, website: document.getElementById('w').value, page: Math.max(0, st.page)});
-    started = Date.now(); save(); render(); scrollTo(0, 0);
+    Object.assign(st, {name, contact, age, referrer: st.invite ? '' : val('r'), website: val('w')});
+    started = Date.now(); go(Math.max(0, st.page));
   };
+}
+
+function topBar(label, count, total) {
+  return `<div class="top">
+      <div class="row small muted"><span class="grow">${label}</span><span>${count} / ${total}</span></div>
+      <div class="bar"><i style="width:${count / total * 100}%"></i></div>
+    </div>`;
+}
+function navButtons(last) {
+  return `<p class="err" id="e" role="alert"></p>
+      <div class="row">
+        <button type="button" class="btn" id="back">Back 上一步</button>
+        <button type="button" class="btn primary grow" id="next">${last ? 'Submit 提交' : 'Next 下一步'}</button>
+      </div>`;
 }
 
 function page() {
@@ -85,21 +125,14 @@ function page() {
     : `<div class="opts seven">${[1, 2, 3, 4, 5, 6, 7].map(v => `<button type="button" class="opt" data-q="${q.at}" data-v="${v}" aria-pressed="${st.answers[q.at] === v}" aria-label="${v} / 7"><b>${v}</b></button>`).join('')}</div>
        <div class="scale-ends"><span>Lowest 最差</span><span>Highest 最强</span></div>
        <p class="err" id="h${q.at}" role="alert"></p>`;
-  app.innerHTML = `<div class="top">
-      <div class="row small muted"><span class="grow">Section ${s.id} of 4 · ${s.name} ${s.zh}</span><span>${done} / ${CFG_ITEMS.length}</span></div>
-      <div class="bar"><i style="width:${done / CFG_ITEMS.length * 100}%"></i></div>
-    </div>
+  app.innerHTML = topBar(`Section ${s.id} of 5 · ${s.name} ${s.zh}`, done, CFG_ITEMS.length) + `
     <div class="stack">
       ${p.first ? `<div class="card small">${esc(s.intro)}<span class="zh">${esc(s.introZh)}</span></div>` : ''}
       <div class="card">
         <p class="small muted" style="margin-bottom:12px">Part ${p.part} of ${p.parts} 第 ${p.part} / ${p.parts} 组${s.kind === 'scale' ? '<br>Use each number only once in this group. Tap a chosen number again to clear it.<br>每个数字在这一组只能用一次。再按一次已选的数字可取消。' : ''}</p>
         ${p.items.map(q => `<div class="q" id="q${q.at}"><div class="qt">${esc(q.en)}<span class="zh">${esc(q.zh)}</span></div>${buttons(q)}</div>`).join('')}
       </div>
-      <p class="err" id="e" role="alert"></p>
-      <div class="row">
-        <button type="button" class="btn" id="back">Back 上一步</button>
-        <button type="button" class="btn primary grow" id="next">${st.page === PAGES.length - 1 ? 'Submit 提交' : 'Next 下一步'}</button>
-      </div>
+      ${navButtons(false)}
     </div>`;
   const sync = () => {
     app.querySelectorAll('.opt').forEach(o => {
@@ -123,7 +156,7 @@ function page() {
     sync(); keep();
   });
   sync();
-  document.getElementById('back').onclick = () => { st.page--; keep(); render(); scrollTo(0, 0); };
+  document.getElementById('back').onclick = () => go(st.page - 1);
   document.getElementById('next').onclick = () => {
     const miss = p.items.filter(q => !(q.at in st.answers));
     miss.forEach(q => document.getElementById('q' + q.at).classList.add('missing'));
@@ -131,16 +164,162 @@ function page() {
       document.getElementById('e').textContent = 'Please answer every question. 请回答所有问题。';
       return document.getElementById('q' + miss[0].at).scrollIntoView({behavior: 'smooth', block: 'center'});
     }
-    st.page++; keep(); render(); scrollTo(0, 0);
+    go(st.page + 1);
   };
 }
+
+/* ---------- Section 5: career wishes (NBRI) ---------- */
+const nb = () => st.nb;
+const picks = () => nb().picked.filter(k => k !== 'other' || nb().other.trim());
+function label(k) { return k === 'other' ? [nb().other.trim(), nb().other.trim()] : nbriFactor(k).slice(1, 3); }
+function syncOrder() {
+  const p = picks();
+  nb().order = nb().order.filter(k => p.includes(k)).concat(p.filter(k => !nb().order.includes(k)));
+}
+
+function wishes(step) {
+  const view = [pickStep, rankStep, factorStep, factorStep, factorStep, moreStep][step];
+  app.innerHTML = topBar('Section 5 of 5 · Career wishes 职涯心愿', step, NB_STEPS) + `<div class="stack">${view.html(step)}${navButtons(step === NB_STEPS - 1)}</div>`;
+  if (view.bind) view.bind(step);
+  const err = m => { document.getElementById('e').textContent = m; return false; };
+  document.getElementById('back').onclick = () => go(st.page - 1);
+  document.getElementById('next').onclick = () => { if (view.check(step, err) !== false) go(st.page + 1); };
+}
+
+const pickStep = {
+  html: () => `<div class="card small">In your ideal career or business, what would be really important to you? Choose every one that matters, at least 3.<span class="zh">在理想的职业或事业中，什么对你真的很重要？选出所有重要的项目，至少 3 项。</span></div>
+    <div class="card"><div class="chips">${NBRI_FACTORS.map(f => `<button type="button" class="pick" data-k="${f[0]}" aria-pressed="${nb().picked.includes(f[0])}">${esc(f[1])}<span class="zh">${esc(f[2])}</span></button>`).join('')}
+      <button type="button" class="pick" data-k="other" aria-pressed="${nb().picked.includes('other')}">Something else<span class="zh">其他</span></button></div>
+      <div class="field" id="otherBox" ${nb().picked.includes('other') ? '' : 'hidden'} style="margin-top:12px"><label for="oth">In your own words 用你自己的话</label><input id="oth" maxlength="60" value="${esc(nb().other)}"></div>
+      <p class="small muted" id="pc" style="margin-top:12px"></p></div>`,
+  bind() {
+    const count = () => { document.getElementById('pc').textContent = `${picks().length} chosen 已选 ${picks().length} 项`; };
+    app.querySelectorAll('.pick').forEach(b => b.onclick = () => {
+      const k = b.dataset.k, list = nb().picked, on = !list.includes(k);
+      nb().picked = on ? list.concat(k) : list.filter(x => x !== k);
+      b.setAttribute('aria-pressed', on);
+      if (k === 'other') { document.getElementById('otherBox').hidden = !on; if (on) document.getElementById('oth').focus(); }
+      count(); keep();
+    });
+    document.getElementById('oth').oninput = e => { nb().other = e.target.value; count(); keep(); };
+    count();
+  },
+  check: (s, err) => { if (picks().length < 3) return err('Please choose at least 3. 请至少选 3 项。'); syncOrder(); keep(); }
+};
+
+const rankStep = {
+  html() {
+    syncOrder();
+    return `<div class="card small">If you could have only three, which matter most? Drag <b>≡</b> to put your most important at the top. Only your top 3 count.<span class="zh">如果只能选三项，哪三项最重要？按住 <b>≡</b> 拖动，把最重要的放在最上面。只有前三项会计算。</span></div>
+      <ol class="rank card" id="rank">${nb().order.map(k => `<li class="rk" data-k="${k}"><span class="handle" aria-hidden="true">≡</span><b class="num"></b>
+        <span class="grow">${esc(label(k)[0])}<span class="zh">${esc(label(k)[1])}</span></span>
+        <button type="button" class="mv" data-d="-1" aria-label="Move up 上移">▲</button><button type="button" class="mv" data-d="1" aria-label="Move down 下移">▼</button></li>`).join('')}</ol>`;
+  },
+  bind() {
+    const list = document.getElementById('rank');
+    const commit = () => {
+      nb().order = [...list.children].map(li => li.dataset.k);
+      [...list.children].forEach((li, i) => { li.classList.toggle('in3', i < 3); li.querySelector('.num').textContent = i + 1; });
+      keep();
+    };
+    list.querySelectorAll('.mv').forEach(b => b.onclick = () => {
+      const li = b.closest('.rk'), d = +b.dataset.d;
+      if (d < 0 && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+      if (d > 0 && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+      commit();
+    });
+    // Moving the row in the page drops pointer capture, so follow the finger on the whole window.
+    list.querySelectorAll('.handle').forEach(h => h.onpointerdown = e => {
+      const li = h.closest('.rk');
+      e.preventDefault(); li.classList.add('drag');
+      const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        ev.preventDefault();
+        const after = [...list.children].find(x => x !== li && ev.clientY < x.getBoundingClientRect().top + x.offsetHeight / 2);
+        if (after !== li.nextElementSibling) list.insertBefore(li, after || null);
+      };
+      const end = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+        li.classList.remove('drag'); commit();
+      };
+      addEventListener('pointermove', move, {passive: false}); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+    });
+    commit();
+  },
+  check: () => {}
+};
+
+function slider(key, v, f, title) {
+  return `<div class="lvl" data-key="${key}">
+    <div class="row"><b class="grow">${title}</b><output id="o_${key}">${v || '–'}</output></div>
+    <input type="range" min="1" max="10" step="1" id="r_${key}" value="${v || 5}" class="${v ? '' : 'unset'}" aria-label="${title}">
+    <div class="ticks10">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<span>${n}</span>`).join('')}</div>
+    <div class="scale-ends"><span>1 · ${esc(f[3][0])}<span class="zh">${esc(f[3][1])}</span></span><span style="text-align:right">10 · ${esc(f[4][0])}<span class="zh">${esc(f[4][1])}</span></span></div>
+    ${v ? '' : '<p class="small muted hint">Drag the dot to choose 拖动圆点来选择</p>'}
+  </div>`;
+}
+const factorStep = {
+  html(step) {
+    const i = step - 2, k = nb().order[i], f = k === 'other' ? NBRI_OTHER : nbriFactor(k), a = nb().f[k] || (nb().f[k] = {}), name = label(k);
+    return `<div class="card stack">
+      <p class="small muted">Your number ${i + 1} 你的第 ${i + 1} 项</p>
+      <h2>${esc(name[0])}<span class="zh">${esc(name[1])}</span></h2>
+      ${slider('cur', a.cur, f, 'Today, in your current job or studies 现在的工作或学业')}
+      <div class="field"><label for="why">Why this score? 为什么给这个分数？</label><textarea id="why" maxlength="500" rows="3">${esc(a.why || '')}</textarea></div>
+      ${slider('ideal', a.ideal, f, 'In your ideal career 理想的职业')}
+      <div class="field"><label for="ten">What would a 10 look like for you? 对你来说，10 分是什么样子？</label><textarea id="ten" maxlength="500" rows="3">${esc(a.ten || '')}</textarea></div>
+    </div>`;
+  },
+  bind(step) {
+    const a = nb().f[nb().order[step - 2]];
+    ['cur', 'ideal'].forEach(key => {
+      const r = document.getElementById('r_' + key);
+      r.oninput = () => {
+        a[key] = +r.value; r.classList.remove('unset');
+        document.getElementById('o_' + key).textContent = r.value;
+        const h = r.closest('.lvl').querySelector('.hint'); if (h) h.remove();
+        keep();
+      };
+    });
+    document.getElementById('why').oninput = e => { a.why = e.target.value; keep(); };
+    document.getElementById('ten').oninput = e => { a.ten = e.target.value; keep(); };
+  },
+  check(step, err) {
+    const a = nb().f[nb().order[step - 2]];
+    if (!a.cur || !a.ideal) return err('Please drag both levels. 请拖动两个分数。');
+  }
+};
+
+const moreStep = {
+  html() {
+    const three = nb().order.slice(0, 3).map(label);
+    return `<div class="card stack">
+      <p>Imagine a career that lets you achieve all three: <b>${three.map(x => esc(x[0])).join(', ')}</b>.<span class="zh">想象有一份事业能同时实现这三项：${three.map(x => '「' + esc(x[1]) + '」').join('')}。</span></p>
+      <p><b>Would you like to know more about it?</b><span class="zh">你想进一步了解吗？</span></p>
+      <div class="stack">${[['yes', 'Yes, tell me more', '想，请告诉我更多'], ['maybe', 'Maybe', '也许'], ['no', 'Not now', '暂时不用']].map(o =>
+        `<button type="button" class="opt big" data-v="${o[0]}" aria-pressed="${nb().more === o[0]}">${o[1]} ${o[2]}</button>`).join('')}</div>
+    </div>`;
+  },
+  bind() {
+    app.querySelectorAll('.opt.big').forEach(b => b.onclick = () => {
+      nb().more = b.dataset.v;
+      app.querySelectorAll('.opt.big').forEach(o => o.setAttribute('aria-pressed', o === b));
+      keep();
+    });
+  },
+  check: (s, err) => { if (!nb().more) return err('Please choose one. 请选择一项。'); }
+};
 
 async function finish() {
   app.innerHTML = `<div class="card stack masthead" style="margin-top:24px"><h2>Sending your answers…</h2><span class="zh">正在提交…</span></div>`;
   const answers = CFG_ITEMS.map((q, i) => st.answers[i]).join('');
+  const top = nb().order.slice(0, 3).map(k => Object.assign({k, t: k === 'other' ? nb().other.trim() : ''}, nb().f[k]));
   try {
     const r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({
-      op: 'submit', id: st.id, name: st.name, contact: st.contact, age: +st.age, seconds: Math.round(spent() / 1000), answers, website: st.website || ''
+      op: 'submit', id: st.id, name: st.name, contact: st.contact, age: +st.age, seconds: Math.round(spent() / 1000), answers,
+      invite: st.invite, referrer: st.referrer, website: st.website || '',
+      nbri: {picked: nb().picked.filter(k => k !== 'other'), other: nb().other.trim(), more: nb().more, top}
     })});
     const j = await r.json();
     if (j.error) throw j.error;
@@ -158,6 +337,7 @@ async function finish() {
 }
 
 render();
+lookupInvite();
 </script>
 </body>
 </html>

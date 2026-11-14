@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your CFG Results</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#23395b">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="pattern">
+<main class="wrap" id="app"></main>
+<script src="config.js"></script>
+<script src="questions.js"></script>
+<script src="scoring.js"></script>
+<script src="nbri.js"></script>
+<script>
+const API = (window.CFG_CONFIG || {}).api;
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const TOKEN = (new URLSearchParams(location.search).get('r') || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+const both = (en, zh) => `${esc(en)}<span class="zh">${esc(zh)}</span>`;
+
+function message(en, zh) {
+  app.innerHTML = `<div class="card stack masthead" style="margin-top:24px"><div class="brand">RE<span>DEFINE</span></div><h1>Career Finding Guide</h1><p>${both(en, zh)}</p></div>`;
+}
+
+function cfgPart(answers) {
+  const s = cfgScore(answers, CFG_ITEMS), top = s.order.slice(0, 3);
+  return `<div class="card stack">
+    <h2>${both('Your Holland code', '你的霍兰德代码')}</h2>
+    <p class="code" style="font-size:40px;text-align:center">${s.code}</p>
+    ${cfgHexagon(s, top.join(''), 'Your interest hexagon')}
+    <p class="small muted">${both('Your three strongest interest types, in order. They show what kind of work tends to energise you.', '你最强的三个兴趣类型（依次排列），显示哪类工作较能带给你动力。')}</p>
+    ${top.map((t, i) => `<div class="type">
+      <h3>${i + 1}. ${esc(CFG_NAMES[t][0])} (${t}) <span class="zh" style="display:inline">${esc(CFG_NAMES[t][1])}</span></h3>
+      <p>${both(CFG_PUBLIC[t][0], CFG_PUBLIC[t][1])}</p>
+      <p class="small"><b>${both('Careers people like you often enjoy', '与你相似的人常喜欢的职业')}</b>${both(CFG_PUBLIC[t][2], CFG_PUBLIC[t][3])}</p>
+    </div>`).join('')}
+    <p class="small muted">${both('This shows your interests and how you see your strengths. It is not a test you pass or fail.', '这反映你的兴趣和你如何看待自己的强项，并不是考试，没有及格或不及格。')}</p>
+  </div>`;
+}
+
+function nbriPart(n) {
+  const w = nbriSummary(n);
+  return `<div class="card stack">
+    <h2>${both('What matters most to you', '对你最重要的事')}</h2>
+    ${w.rows.map(r => `<div class="wish">
+      <div class="row"><b class="grow">#${r.rank} ${esc(r.label[0])}<span class="zh">${esc(r.label[1])}</span></b></div>
+      <div class="row small"><span class="grow">${both('Today', '现在')}</span><b>${r.cur} / 10</b></div>
+      <div class="lv"><span style="width:${r.cur * 10}%" class="now"></span></div>
+      <div class="row small"><span class="grow">${both('Your ideal', '你的理想')}</span><b>${r.ideal} / 10</b></div>
+      <div class="lv"><span style="width:${r.ideal * 10}%" class="want"></span></div>
+      ${r.ten ? `<p class="small">“${esc(r.ten)}”</p>` : ''}
+    </div>`).join('')}
+    <p class="small muted">${both('The gap between today and your ideal is worth talking about. Your next conversation can start there.', '现在与理想之间的差距值得好好聊聊，下一次对谈可以从这里开始。')}</p>
+  </div>`;
+}
+
+async function start() {
+  if (!API || !TOKEN) return message('This result link is not valid.', '这个结果链接无效。');
+  message('Loading your results…', '正在载入你的结果…');
+  let r;
+  try { r = await (await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({op: 'result', t: TOKEN})})).json(); }
+  catch (e) { return message('Could not load your results. Check your connection and try again.', '无法载入结果，请检查网络后重试。'); }
+  if (r.error) return message('This result link is no longer available. Please ask the person who sent it.', '这个结果链接已失效，请联系发送给你的人。');
+  app.innerHTML = `<div class="stack hero">
+    <div class="card stack masthead">
+      <img src="banner.svg" alt="">
+      <div class="brand">RE<span>DEFINE</span></div>
+      <div><h1>${esc(r.name)}</h1><p class="muted">${both('Your Career Finding Guide results', '你的职涯探索结果')}</p></div>
+      ${r.agent ? `<p class="invited">${both('Shared with you by ' + r.agent, '由 ' + r.agent + ' 分享给你')}</p>` : ''}
+    </div>
+    ${r.answers ? cfgPart(r.answers) : ''}
+    ${r.nbri ? nbriPart(r.nbri) : ''}
+  </div>`;
+}
+start();
+</script>
+</body>
+</html>

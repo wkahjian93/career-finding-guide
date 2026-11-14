@@ -1,17 +1,26 @@
 /* Career Finding Guide server (Google Apps Script).
-   Saves candidate answers to a private Google Sheet and returns them only with the leader code.
+   Candidates fill in the CFG and the NBRI through an agent's invite link. Agents sign in with the
+   team code, their name and a PIN, and see only their own candidates. Leaders (UM, GM) see everyone.
 
    Script properties (Project Settings > Script properties):
-     LEADER_CODE    required, at least 10 characters; the code leaders sign in with
-     DAILY_LIMIT    optional, most submissions accepted per day (default 200)
+     TEAM_CODE      required, at least 8 characters; agents need it to create an account or sign in
+     LEADER_CODE    required, at least 10 characters; creating an account with it makes a leader
+     DAILY_LIMIT    optional, most candidate submissions accepted per day (default 200)
 */
 var ANSWER_PATTERN = /^[01]{178}[1-7]{12}$/;
-var HEADERS = ['id', 'submitted_at', 'name', 'contact', 'age', 'seconds', 'answers'];
+var NBRI_KEYS = ['love', 'money', 'career', 'boss', 'balance', 'growth', 'impact', 'recognition', 'flexible', 'team', 'security', 'other'];
+var TABS = {
+  candidates: ['id', 'submitted_at', 'name', 'contact', 'age', 'seconds', 'answers', 'invite', 'agent', 'referrer', 'nbri', 'assess', 'share'],
+  invites: ['id', 'created', 'agent', 'name', 'phone', 'friend', 'status', 'candidate'],
+  members: ['id', 'name', 'pin', 'role', 'title', 'created', 'removed'],
+  sessions: ['key', 'member', 'created']
+};
 
 function prop(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
 function setProp(k, v) { PropertiesService.getScriptProperties().setProperty(k, String(v)); }
 function reply(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function fail(code) { var e = new Error(code); e.appCode = code; throw e; }
+function str(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
 
 function doGet() { return reply({ok: true, app: 'Career Finding Guide'}); }
 
@@ -20,82 +29,278 @@ function doPost(e) {
     return reply(handle(JSON.parse(e.postData.contents)));
   } catch (err) {
     if (err.appCode) return reply({error: err.appCode});
-    console.error('server error: ' + (err && err.name));
+    console.error('server error: ' + (err && err.name) + ' ' + (err && err.message));
     return reply({error: 'server_error'});
   }
 }
 
 function handle(q) {
-  if (q.op === 'submit') return submit(q);
-  checkLeader(String(q.code || ''));
   switch (q.op) {
-    case 'login': return {ok: true};
-    case 'list': return {candidates: listCandidates()};
-    case 'delete': deleteCandidate(String(q.id || '')); return {ok: true};
+    case 'invite': return inviteInfo(q);
+    case 'submit': return locked(function () { return submit(q); });
+    case 'result': return sharedResult(q);
+    case 'signup': return locked(function () { return signup(q); });
+    case 'signin': return signin(q);
+  }
+  var me = who(q.key);
+  switch (q.op) {
+    case 'sync': return sync(me);
+    case 'newInvite': return locked(function () { return newInvite(me, q); });
+    case 'cancelInvite': return locked(function () { return cancelInvite(me, q); });
+    case 'assess': return locked(function () { return assess(me, q); });
+    case 'share': return locked(function () { return share(me, q); });
+    case 'delete': return locked(function () { return deleteCandidate(me, q); });
+    case 'assign': return locked(function () { return assign(me, q); });
+    case 'removeMember': return locked(function () { return removeMember(me, q); });
+    case 'signout': return locked(function () { return signout(q); });
   }
   fail('invalid_request');
 }
 
-function checkLeader(code) {
-  var cache = CacheService.getScriptCache(), fails = +(cache.get('fails') || 0);
-  if (fails >= 20) fail('locked');
-  var leader = prop('LEADER_CODE');
-  if (leader.length >= 10 && code === leader) return;
-  cache.put('fails', String(fails + 1), 900);
-  Utilities.sleep(800);
-  fail('unauthorized');
+function locked(f) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { return f(); } finally { lock.releaseLock(); }
 }
 
-function sheet() {
+/* ---------- Sheet tabs: the first tab holds candidates (it predates the others) ---------- */
+var BOOK = null, READY = {};   // opened once per request
+function book() {
+  if (BOOK) return BOOK;
   var id = prop('SHEET_ID');
-  if (id) { try { return SpreadsheetApp.openById(id).getSheets()[0]; } catch (e) {} }
-  var book = SpreadsheetApp.create('Career Finding Guide Results'), s = book.getSheets()[0];
-  s.appendRow(HEADERS); s.setFrozenRows(1);
-  setProp('SHEET_ID', book.getId());
+  if (id) { try { return (BOOK = SpreadsheetApp.openById(id)); } catch (e) {} }
+  BOOK = SpreadsheetApp.create('Career Finding Guide Results');
+  setProp('SHEET_ID', BOOK.getId());
+  return BOOK;
+}
+function tab(name) {
+  var b = book(), s = name === 'candidates' ? b.getSheets()[0] : (b.getSheetByName(name) || b.insertSheet(name));
+  if (READY[name]) return s;
+  READY[name] = true;
+  var want = TABS[name], last = s.getLastColumn(), have = last ? s.getRange(1, 1, 1, last).getValues()[0] : [];
+  if (have.length < want.length || have[0] !== want[0]) { s.getRange(1, 1, 1, want.length).setValues([want]); s.setFrozenRows(1); }
   return s;
 }
+function rows(name) {
+  var h = TABS[name], v = tab(name).getDataRange().getValues();
+  return v.slice(1).map(function (r, i) {
+    var o = {_row: i + 2};
+    h.forEach(function (k, j) { o[k] = r[j] === undefined || r[j] === null ? '' : r[j]; });
+    return o;
+  });
+}
+// The leading apostrophe keeps each value as plain text in the Sheet.
+function cells(name, o) { return TABS[name].map(function (k) { var v = o[k]; return typeof v === 'string' && v !== '' ? "'" + v : v === undefined || v === null ? '' : v; }); }
+function add(name, o) { tab(name).appendRow(cells(name, o)); }
+function put(name, o) { tab(name).getRange(o._row, 1, 1, TABS[name].length).setValues([cells(name, o)]); }
+function find(name, id) { return rows(name).filter(function (r) { return String(r.id) === String(id); })[0] || null; }
+function iso(v) { var d = new Date(v); return isNaN(d) ? '' : d.toISOString(); }
+function json(v) { try { return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 
+/* ---------- sign-in ---------- */
+function sha(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+function randomId(n) { var s = ''; while (s.length < n) s += Utilities.getUuid().replace(/-/g, ''); return s.slice(0, n); }
+function throttle(key) {
+  var cache = CacheService.getScriptCache(), n = +(cache.get('fails:' + key) || 0);
+  if (n >= 10) fail('locked');
+  return function () { cache.put('fails:' + key, String(n + 1), 900); Utilities.sleep(600); };
+}
+function checkTeamCode(code) {
+  var miss = throttle('team'), team = prop('TEAM_CODE');
+  if (team.length >= 8 && String(code || '') === team) return;
+  miss(); fail('wrong_team_code');
+}
+function active(m) { return m && !m.removed; }
+function memberByName(name) {
+  var n = name.toLowerCase();
+  return rows('members').filter(function (m) { return active(m) && String(m.name).toLowerCase() === n; })[0] || null;
+}
+function startSession(m) {
+  var key = randomId(40);
+  add('sessions', {key: sha(key), member: m.id, created: new Date().toISOString()});
+  return {key: key, me: publicMember(m)};
+}
+function publicMember(m) { return {id: String(m.id), name: String(m.name), role: String(m.role), title: String(m.title)}; }
+
+function signup(q) {
+  checkTeamCode(q.teamCode);
+  var name = str(q.name, 40), pin = String(q.pin || '');
+  if (name.length < 2 || !/^\d{4,6}$/.test(pin)) fail('invalid_request');
+  if (memberByName(name)) fail('name_taken');
+  var role = 'agent', title = 'Agent';
+  if (q.leaderCode) {
+    var miss = throttle('leader'), leader = prop('LEADER_CODE');
+    if (!(leader.length >= 10 && String(q.leaderCode) === leader)) { miss(); fail('wrong_leader_code'); }
+    role = 'leader'; title = q.title === 'GM' ? 'GM' : 'UM';
+  }
+  var m = {id: randomId(12), name: name, role: role, title: title, created: new Date().toISOString(), removed: ''};
+  m.pin = sha(m.id + ':' + pin);
+  add('members', m);
+  return startSession(m);
+}
+
+function signin(q) {
+  checkTeamCode(q.teamCode);
+  var name = str(q.name, 40), miss = throttle('pin:' + name.toLowerCase()), m = memberByName(name);
+  if (!m || String(m.pin) !== sha(m.id + ':' + String(q.pin || ''))) { miss(); fail('wrong_pin'); }
+  return startSession(m);
+}
+
+function who(key) {
+  if (!/^[0-9a-f]{40}$/.test(String(key || ''))) fail('signed_out');
+  var h = sha(key), s = rows('sessions').filter(function (r) { return r.key === h; })[0];
+  var m = s && find('members', s.member);
+  if (!active(m)) fail('signed_out');
+  return m;
+}
+function signout(q) {
+  var h = sha(String(q.key)), s = rows('sessions').filter(function (r) { return r.key === h; })[0];
+  if (s) tab('sessions').deleteRow(s._row);
+  return {ok: true};
+}
+
+/* ---------- what each person can see ---------- */
+function isLeader(m) { return m.role === 'leader'; }
+function mine(me, c) { return isLeader(me) || String(c.agent) === String(me.id); }
+function candidateOut(c) {
+  var share = String(c.share || '').split('|');
+  return {id: String(c.id), at: iso(c.submitted_at), name: String(c.name), contact: String(c.contact), age: c.age, seconds: c.seconds,
+    answers: String(c.answers), invite: String(c.invite), agent: String(c.agent), referrer: String(c.referrer),
+    nbri: json(c.nbri), assess: json(c.assess), share: share[0] ? {token: share[0], parts: share[1] || 'cn'} : null};
+}
+function sync(me) {
+  var members = rows('members').filter(active).map(publicMember);
+  var invites = rows('invites').filter(function (i) { return i.status !== 'cancelled' && (isLeader(me) || String(i.agent) === String(me.id)); })
+    .map(function (i) { return {id: String(i.id), at: iso(i.created), agent: String(i.agent), name: String(i.name), phone: String(i.phone), friend: String(i.friend), status: String(i.status), candidate: String(i.candidate)}; });
+  var candidates = rows('candidates').filter(function (c) { return ANSWER_PATTERN.test(String(c.answers)) && iso(c.submitted_at) && mine(me, c); })
+    .map(candidateOut).reverse();
+  return {me: publicMember(me), members: isLeader(me) ? members : members.filter(function (m) { return m.id === String(me.id); }), invites: invites.reverse(), candidates: candidates};
+}
+
+/* ---------- invites ---------- */
+function newInvite(me, q) {
+  var name = str(q.name, 80);
+  if (!name) fail('invalid_request');
+  var i = {id: randomId(16), created: new Date().toISOString(), agent: me.id, name: name, phone: str(q.phone, 20), friend: str(q.friend, 80), status: 'open', candidate: ''};
+  add('invites', i);
+  return {invite: {id: i.id, at: i.created, agent: String(me.id), name: i.name, phone: i.phone, friend: i.friend, status: 'open', candidate: ''}};
+}
+function cancelInvite(me, q) {
+  var i = find('invites', q.id);
+  if (!i || !(isLeader(me) || String(i.agent) === String(me.id))) fail('not_found');
+  if (i.status === 'open') { i.status = 'cancelled'; put('invites', i); }
+  return {ok: true};
+}
+function inviteInfo(q) {
+  var i = /^[0-9a-f]{16}$/.test(String(q.id || '')) && find('invites', q.id);
+  if (!i || i.status === 'cancelled') fail('not_found');
+  var m = find('members', i.agent);
+  return {name: String(i.name), agent: m ? String(m.name) : '', used: i.status === 'done'};
+}
+
+/* ---------- candidate submission ---------- */
 function underDailyLimit() {
   var day = Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd');
   var used = prop('day') === day ? +prop('used') : 0, limit = +prop('DAILY_LIMIT') || 200;
   if (used >= limit) fail('daily_limit');
   setProp('day', day); setProp('used', used + 1);
 }
-
+function int(v, lo, hi) { var n = +v; if (!(n % 1 === 0 && n >= lo && n <= hi)) fail('invalid_request'); return n; }
+function cleanNbri(n) {
+  if (!n || typeof n !== 'object' || !Array.isArray(n.top) || n.top.length !== 3) fail('invalid_request');
+  var seen = {}, top = n.top.map(function (f) {
+    f = f || {};
+    if (NBRI_KEYS.indexOf(f.k) < 0 || seen[f.k]) fail('invalid_request');
+    seen[f.k] = 1;
+    var t = f.k === 'other' ? str(f.t, 60) : '';
+    if (f.k === 'other' && !t) fail('invalid_request');
+    return {k: f.k, t: t, cur: int(f.cur, 1, 10), ideal: int(f.ideal, 1, 10), why: str(f.why, 500), ten: str(f.ten, 500)};
+  });
+  var picked = (Array.isArray(n.picked) ? n.picked : []).filter(function (k) { return NBRI_KEYS.indexOf(k) >= 0; }).slice(0, NBRI_KEYS.length);
+  if (['yes', 'maybe', 'no'].indexOf(n.more) < 0) fail('invalid_request');
+  return JSON.stringify({top: top, picked: picked, other: str(n.other, 60), more: n.more});
+}
 function submit(q) {
-  var id = String(q.id || ''), name = String(q.name || '').trim(), contact = String(q.contact || '').trim();
-  var age = +q.age, answers = String(q.answers || ''), seconds = Math.max(0, Math.round(+q.seconds || 0));
   if (q.website) return {ok: true};   // hidden field only bots fill in
-  if (!/^[\w-]{8,40}$/.test(id) || !name || name.length > 80 || !/^[\d+\-\s()]{7,20}$/.test(contact)) fail('invalid_request');
-  if (!(age >= 15 && age <= 90) || !ANSWER_PATTERN.test(answers)) fail('invalid_request');
-  var lock = LockService.getScriptLock(); lock.waitLock(10000);
-  try {
-    var s = sheet();
-    if (s.createTextFinder(id).matchEntireCell(true).findNext()) return {ok: true};   // retried submission
-    underDailyLimit();
-    // The leading apostrophe keeps each value as plain text in the Sheet.
-    s.appendRow(["'" + id, new Date().toISOString(), "'" + name, "'" + contact, Math.round(age), seconds, "'" + answers]);
-  } finally { lock.releaseLock(); }
+  var id = String(q.id || ''), name = str(q.name, 80), contact = str(q.contact, 20), answers = String(q.answers || '');
+  if (!/^[\w-]{8,40}$/.test(id) || !name || !/^[\d+\-\s()]{7,20}$/.test(contact) || !ANSWER_PATTERN.test(answers)) fail('invalid_request');
+  var age = int(q.age, 15, 90), nbri = q.nbri == null ? '' : cleanNbri(q.nbri),   // older form pages send no NBRI
+      seconds = Math.max(0, Math.round(+q.seconds || 0));
+  if (find('candidates', id)) return {ok: true};   // retried submission
+  var invite = /^[0-9a-f]{16}$/.test(String(q.invite || '')) ? find('invites', q.invite) : null;
+  if (invite && invite.status === 'cancelled') invite = null;
+  underDailyLimit();
+  add('candidates', {id: id, submitted_at: new Date().toISOString(), name: name, contact: contact, age: age, seconds: seconds, answers: answers,
+    invite: invite ? String(invite.id) : '', agent: invite ? String(invite.agent) : '', referrer: str(q.referrer, 80), nbri: nbri, assess: '', share: ''});
+  if (invite && invite.status === 'open') { invite.status = 'done'; invite.candidate = id; put('invites', invite); }
   return {ok: true};
 }
 
-function listCandidates() {
-  var rows = sheet().getDataRange().getValues().slice(1), out = [];
-  rows.forEach(function (r) {
-    if (!ANSWER_PATTERN.test(String(r[6])) || isNaN(new Date(r[1]))) return;   // skip rows edited by hand
-    out.push({id: String(r[0]), at: new Date(r[1]).toISOString(), name: String(r[2]), contact: String(r[3]), age: r[4], seconds: r[5], answers: String(r[6])});
-  });
-  return out.reverse();
+/* ---------- agent actions on a candidate ---------- */
+function candidateFor(me, id) {
+  var c = find('candidates', id);
+  if (!c || !mine(me, c)) fail('not_found');
+  return c;
+}
+function assess(me, q) {
+  var c = candidateFor(me, q.id), a = Array.isArray(q.a) ? q.a.slice(0, 3) : [];
+  while (a.length < 3) a.push(null);
+  a = a.map(function (v) { return v === true || v === false ? v : null; });
+  c.assess = JSON.stringify({a: a, by: String(me.name), at: new Date().toISOString()});
+  put('candidates', c);
+  return {assess: JSON.parse(c.assess)};
+}
+function share(me, q) {
+  var c = candidateFor(me, q.id), parts = String(q.parts || '');
+  parts = (parts.indexOf('c') >= 0 ? 'c' : '') + (parts.indexOf('n') >= 0 ? 'n' : '');
+  if (!parts) fail('invalid_request');
+  var token = String(c.share || '').split('|')[0] || randomId(24);
+  c.share = token + '|' + parts;
+  put('candidates', c);
+  return {share: {token: token, parts: parts}};
+}
+function sharedResult(q) {
+  var t = String(q.t || '');
+  if (!/^[0-9a-f]{24}$/.test(t)) fail('not_found');
+  var c = rows('candidates').filter(function (r) { return String(r.share).split('|')[0] === t; })[0];
+  if (!c) fail('not_found');
+  var parts = String(c.share).split('|')[1] || '', m = c.agent ? find('members', c.agent) : null;
+  return {name: String(c.name), agent: m ? String(m.name) : '', answers: parts.indexOf('c') >= 0 ? String(c.answers) : '',
+    nbri: parts.indexOf('n') >= 0 ? json(c.nbri) : null};
 }
 
-function deleteCandidate(id) {
-  if (!id) fail('invalid_request');
-  var lock = LockService.getScriptLock(); lock.waitLock(10000);
-  try {
-    var s = sheet(), hit = s.createTextFinder(id).matchEntireCell(true).findNext();
-    if (hit && hit.getColumn() === 1) s.deleteRow(hit.getRow());
-  } finally { lock.releaseLock(); }
+/* ---------- leader-only actions ---------- */
+function leaderOnly(me) { if (!isLeader(me)) fail('not_allowed'); }
+function deleteCandidate(me, q) {
+  leaderOnly(me);
+  var c = find('candidates', q.id);
+  if (c) tab('candidates').deleteRow(c._row);
+  return {ok: true};
+}
+function assign(me, q) {
+  leaderOnly(me);
+  var c = find('candidates', q.id), agent = String(q.agent || '');
+  if (!c) fail('not_found');
+  if (agent && !active(find('members', agent))) fail('not_found');
+  c.agent = agent; put('candidates', c);
+  return {ok: true};
+}
+function removeMember(me, q) {
+  leaderOnly(me);
+  var m = find('members', q.id);
+  if (!m || String(m.id) === String(me.id)) fail('not_allowed');
+  m.removed = new Date().toISOString(); put('members', m);
+  rows('sessions').filter(function (s) { return String(s.member) === String(m.id); }).reverse()
+    .forEach(function (s) { tab('sessions').deleteRow(s._row); });
+  return {ok: true};
 }
 
-/* Run once from the editor to create the results Sheet and approve access. */
-function setup() { console.log('Ready: ' + sheet().getParent().getUrl()); }
+/* Run once from the editor to create the Sheet tabs and approve access. */
+function setup() {
+  Object.keys(TABS).forEach(tab);
+  if (prop('TEAM_CODE').length < 8) console.warn('Add TEAM_CODE (at least 8 characters) in Script properties.');
+  if (prop('LEADER_CODE').length < 10) console.warn('Add LEADER_CODE (at least 10 characters) in Script properties.');
+  console.log('Ready: ' + book().getUrl());
+}

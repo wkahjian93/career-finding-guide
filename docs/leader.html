@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CFG Leader View</title>
+<title>CFG Team</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#23395b">
 <link rel="stylesheet" href="style.css">
@@ -13,125 +13,275 @@
 <script src="config.js"></script>
 <script src="questions.js"></script>
 <script src="scoring.js"></script>
+<script src="nbri.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script>
 const API = (window.CFG_CONFIG || {}).api;
 const app = document.getElementById('app');
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const mem = {
-  get: k => { try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch (e) { return null; } },
-  code: v => { try { v ? sessionStorage.setItem('cfg.code', v) : sessionStorage.removeItem('cfg.code'); } catch (e) {} },
-  lang: v => { try { localStorage.setItem('cfg.lang', v); } catch (e) {} }
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
 };
-let code = mem.get('cfg.code') || '', lang = mem.get('cfg.lang') || 'en', people = [], view = {tab: 'list', id: null, q: ''};
+let key = store.get('cfg.key') || '', lang = store.get('cfg.lang') || 'en';
+let me = null, data = {members: [], invites: [], candidates: []};
+let view = {tab: 'home', id: null, invite: null, q: '', agent: 'all', scope: 'me', gate: 'in'};
 const L = (en, zh) => lang === 'zh' ? zh : en;
 const T = pair => pair[lang === 'zh' ? 1 : 0];
-const LINK = new URL('./', location.href).href;
+const leader = () => me && me.role === 'leader';
+const memberName = id => { const m = data.members.find(x => x.id === id); return m ? m.name : ''; };
+const when = iso => iso ? new Date(iso).toLocaleString('en-GB', {timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '';
+const day = iso => iso ? new Date(iso).toLocaleDateString('en-GB', {timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short'}) : '';
+const waNumber = p => { const d = String(p || '').replace(/\D/g, ''); return d.startsWith('0') ? '6' + d : d; };
+const wa = (phone, text) => `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`;
+const inviteLink = id => new URL('./?i=' + id, location.href).href;
+const resultLink = t => new URL('./result.html?r=' + t, location.href).href;
 
 async function post(body) {
   let r;
-  try { r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({code}, body))}); }
+  try { r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({key}, body))}); }
   catch (e) { throw 'network'; }
   const j = await r.json();
+  if (j.error === 'signed_out') { key = ''; store.set('cfg.key', null); me = null; gate(L('Please sign in again.', '请重新登录。')); throw 'signed_out'; }
   if (j.error) throw j.error;
   return j;
 }
-function enrich(p) {
-  p.score = cfgScore(p.answers, CFG_ITEMS);
-  p.comment = cfgComment(p.score, {seconds: p.seconds});
-  return p;
-}
-const when = iso => new Date(iso).toLocaleString('en-GB', {timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
-const chip = b => `<span class="chip ${b}">${esc(T(CFG_BANDS[b]))}</span>`;
+const ERR = {
+  wrong_team_code: ['That team code is not right.', '团队代码不正确。'], wrong_pin: ['That name and PIN do not match.', '姓名和 PIN 不符。'],
+  name_taken: ['That name already has an account. Sign in instead.', '这个名字已有账户，请直接登录。'], wrong_leader_code: ['That leader code is not right.', '主管代码不正确。'],
+  locked: ['Too many wrong tries. Wait 15 minutes.', '错误次数太多，请等 15 分钟。'], invalid_request: ['Please check what you typed.', '请检查输入的内容。'],
+  network: ['No connection to the server. Check your internet.', '无法连接服务器，请检查网络。'], not_allowed: ['Only leaders can do that.', '只有主管可以这样做。']
+};
+const errText = e => T(ERR[e] || ['Something went wrong. Please try again.', '出了点问题，请再试一次。']);
 
+function enrich(c) {
+  c.score = cfgScore(c.answers, CFG_ITEMS);
+  c.comment = cfgComment(c.score, {seconds: c.seconds});
+  c.status = agentStatus(c.assess);
+  c.wish = nbriSummary(c.nbri);
+  return c;
+}
+async function sync() {
+  const r = await post({op: 'sync'});
+  me = r.me; data = {members: r.members, invites: r.invites, candidates: r.candidates.map(enrich)};
+}
+async function open() {
+  if (!API) return gate();
+  if (!key) return gate();
+  try { await sync(); render(); }
+  catch (e) { if (e !== 'signed_out') { app.innerHTML = `<div class="card stack gate"><p>${errText(e)}</p><button class="btn primary" id="retry">${L('Try again', '重试')}</button></div>`; document.getElementById('retry').onclick = open; } }
+}
+
+/* ---------- sign in / new account ---------- */
 function gate(msg) {
-  app.innerHTML = `<form class="card stack gate" id="f">
-    <img class="logo big" src="logo.png" alt="REDEFINE"><img class="team" src="team.jpg" alt="The REDEFINE team"><h1>CFG Leader View</h1>
-    ${API ? `<div class="field"><label for="c">Leader code</label><input id="c" type="password" autocomplete="current-password"></div>
-    <p class="err" role="alert">${msg || ''}</p><button class="btn primary">Sign in</button>` : `<p class="notice">The results server is not connected yet.</p>`}
+  const isNew = view.gate === 'new';
+  app.innerHTML = `<form class="card stack gate" id="f" novalidate>
+    <img class="logo big" src="logo.png" alt="REDEFINE"><img class="team" src="team.jpg" alt="The REDEFINE team"><h1>CFG Team</h1>
+    ${API ? `<div class="tabs seg" role="tablist">
+      <button type="button" class="tab" role="tab" data-g="in" aria-selected="${!isNew}">${L('Sign in', '登录')}</button>
+      <button type="button" class="tab" role="tab" data-g="new" aria-selected="${isNew}">${L('New account', '新账户')}</button></div>
+    <div class="field"><label for="gn">${L('Your name', '你的名字')}</label><input id="gn" autocomplete="name" maxlength="40"></div>
+    <div class="field"><label for="gp">${L('PIN (4 to 6 digits)', 'PIN（4 至 6 位数字）')}</label><input id="gp" type="password" inputmode="numeric" maxlength="6" autocomplete="${isNew ? 'new-password' : 'current-password'}"></div>
+    ${isNew ? `<div class="field"><label for="gp2">${L('PIN again', '再输入一次 PIN')}</label><input id="gp2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div>` : ''}
+    <div class="field"><label for="gt">${L('Team code', '团队代码')}</label><input id="gt" type="password" autocomplete="off"></div>
+    ${isNew ? `<label class="check"><input type="checkbox" id="gl"><span>${L('I am a leader (UM or GM)', '我是主管（UM 或 GM）')}</span></label>
+    <div id="lead" class="stack" hidden><div class="field"><label for="gc">${L('Leader code', '主管代码')}</label><input id="gc" type="password" autocomplete="off"></div>
+      <div class="field"><label for="gtl">${L('Title', '职位')}</label><select id="gtl"><option>UM</option><option>GM</option></select></div></div>` : ''}
+    <p class="err" role="alert" id="ge">${esc(msg || '')}</p>
+    <button class="btn primary">${isNew ? L('Create account', '建立账户') : L('Sign in', '登录')}</button>
+    <button type="button" class="lang" id="lang" style="align-self:center">${lang === 'zh' ? 'English' : '中文'}</button>`
+    : `<p class="notice">${L('The server is not connected yet.', '服务器尚未连接。')}</p>`}
   </form>`;
   if (!API) return;
+  app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { view.gate = b.dataset.g; gate(); });
+  document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; store.set('cfg.lang', lang); gate(); };
+  const gl = document.getElementById('gl');
+  if (gl) gl.onchange = () => { document.getElementById('lead').hidden = !gl.checked; };
   document.getElementById('f').onsubmit = async ev => {
     ev.preventDefault();
-    code = document.getElementById('c').value.trim();
-    const b = ev.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…';
-    await open();
+    const v = i => (document.getElementById(i) || {value: ''}).value.trim(), e = document.getElementById('ge');
+    const name = v('gn'), pin = v('gp');
+    if (name.length < 2) return e.textContent = L('Please enter your name.', '请输入名字。');
+    if (!/^\d{4,6}$/.test(pin)) return e.textContent = L('PIN must be 4 to 6 digits.', 'PIN 必须是 4 至 6 位数字。');
+    if (isNew && pin !== v('gp2')) return e.textContent = L('The two PINs are different.', '两次输入的 PIN 不一样。');
+    const body = {op: isNew ? 'signup' : 'signin', name, pin, teamCode: v('gt')};
+    if (isNew && gl.checked) Object.assign(body, {leaderCode: v('gc'), title: v('gtl')});
+    const b = ev.target.querySelector('.btn.primary'); b.disabled = true; b.textContent = L('Checking…', '检查中…');
+    try {
+      const r = await post(body);
+      key = r.key; store.set('cfg.key', key); me = r.me; view.tab = 'home';
+      await open();
+    } catch (err) { e.textContent = errText(err); b.disabled = false; b.textContent = isNew ? L('Create account', '建立账户') : L('Sign in', '登录'); }
   };
 }
 
-async function open() {
-  try {
-    const r = await post({op: 'list'});
-    people = r.candidates.map(enrich);
-    mem.code(code); render();
-  } catch (e) {
-    code = ''; mem.code('');
-    gate(e === 'unauthorized' ? 'That code is not right.' : e === 'locked' ? 'Too many wrong tries. Wait 15 minutes.' : 'Could not reach the results server. Check your connection.');
-  }
-}
-
+/* ---------- layout ---------- */
 function header() {
+  const tabs = [['home', L('Home', '主页')], ['list', L('Candidates', '候选人')]].concat(leader() ? [['team', L('Team', '团队')]] : []);
   return `<div class="card row noprint leadbar">
     <img class="logo" src="logo.png" alt="REDEFINE"><span class="grow"></span>
-    <div class="tabs" role="tablist">
-      <button class="tab" role="tab" data-tab="list" aria-selected="${view.tab === 'list'}">${L('Candidates', '候选人')}</button>
-      <button class="tab" role="tab" data-tab="share" aria-selected="${view.tab === 'share'}">${L('Share', '分享')}</button>
-    </div>
+    <div class="tabs" role="tablist">${tabs.map(t => `<button class="tab" role="tab" data-tab="${t[0]}" aria-selected="${view.tab === t[0] && !view.id && !view.invite}">${t[1]}</button>`).join('')}</div>
     <button class="lang" id="lang">${lang === 'zh' ? 'EN' : '中文'}</button>
   </div>`;
 }
-
 function render() {
-  const person = view.id && people.find(p => p.id === view.id);
-  app.innerHTML = header() + (view.tab === 'share' ? share() : person ? detail(person) : list());
-  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { view.tab = b.dataset.tab; view.id = null; render(); });
-  document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; mem.lang(lang); render(); };
-  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { view.id = b.dataset.id; render(); scrollTo(0, 0); });
-  const on = (i, f) => { const e = document.getElementById(i); if (e) e.onclick = f; };
-  on('back', () => { view.id = null; render(); });
-  on('print', () => print());
-  on('refresh', async () => { document.getElementById('refresh').disabled = true; await open(); });
-  on('copy', async () => { await navigator.clipboard.writeText(LINK); document.getElementById('copy').textContent = L('Copied', '已复制'); });
-  on('del', async () => {
-    if (!confirm(L('Delete this candidate permanently?', '确定永久删除这位候选人？'))) return;
-    await post({op: 'delete', id: view.id});
-    people = people.filter(p => p.id !== view.id); view.id = null; render();
+  const c = view.id && data.candidates.find(x => x.id === view.id);
+  const inv = view.invite && data.invites.find(x => x.id === view.invite);
+  const body = c ? detail(c) : inv ? inviteSheet(inv) : view.tab === 'new' ? newInvite() : view.tab === 'list' ? list() : view.tab === 'team' && leader() ? team() : home();
+  app.innerHTML = header() + body;
+  bind();
+}
+function on(id, f) { const e = document.getElementById(id); if (e) e.onclick = f; }
+function bind() {
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { view.tab = b.dataset.tab; view.id = view.invite = null; render(); scrollTo(0, 0); });
+  on('lang', () => { lang = lang === 'zh' ? 'en' : 'zh'; store.set('cfg.lang', lang); render(); });
+  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { view.id = b.dataset.id; view.invite = null; render(); scrollTo(0, 0); });
+  app.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => { view.invite = b.dataset.inv; view.id = null; render(); scrollTo(0, 0); });
+  app.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { view.scope = b.dataset.scope; render(); });
+  on('back', () => { view.id = view.invite = null; if (view.tab === 'new') view.tab = 'home'; render(); });
+  on('refresh', async () => { const b = document.getElementById('refresh'); b.disabled = true; b.textContent = L('Refreshing…', '刷新中…'); try { await sync(); } catch (e) {} render(); });
+  on('newInv', () => { view.tab = 'new'; view.id = view.invite = null; render(); scrollTo(0, 0); });
+  on('signout', async () => {
+    if (!confirm(L('Sign out on this phone?', '确定在这部手机登出？'))) return;
+    try { await post({op: 'signout'}); } catch (e) {}
+    key = ''; store.set('cfg.key', null); me = null; view = Object.assign(view, {tab: 'home', id: null, invite: null}); gate();
   });
-  const q = document.getElementById('q');
-  if (q) q.oninput = () => { view.q = q.value; document.getElementById('rows').innerHTML = rows(); bindRows(); };
-}
-function bindRows() { app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { view.id = b.dataset.id; render(); scrollTo(0, 0); }); }
-
-function rows() {
-  const f = view.q.trim().toLowerCase();
-  const shown = people.filter(p => !f || p.name.toLowerCase().includes(f) || p.contact.includes(f));
-  if (!shown.length) return `<p class="card muted">${people.length ? L('No match.', '没有符合的结果。') : L('No candidates yet. Share the link or QR code to start.', '还没有候选人。分享链接或二维码即可开始。')}</p>`;
-  return shown.map(p => `<button class="person" data-id="${esc(p.id)}">
-    <span class="grow"><span class="name">${esc(p.name)}</span><span class="muted small" style="display:block">${L('Age', '年龄')} ${esc(p.age)} · ${esc(when(p.at))}</span></span>
-    <span style="text-align:right"><span class="code">${p.score.code}</span><br>${chip(p.comment.band)}</span>
-  </button>`).join('');
+  if (bind.extra) { bind.extra(); bind.extra = null; }
 }
 
-function list() {
+/* ---------- home: what I have sent and what came back ---------- */
+function counts(scopeAll) {
+  const mineOnly = x => scopeAll || x.agent === me.id;
+  const inv = data.invites.filter(mineOnly), cands = data.candidates.filter(mineOnly);
+  return {
+    sent: inv.length, answered: cands.length, waiting: inv.filter(i => i.status === 'open').length,
+    in: cands.filter(c => c.status.key === 'in').length, out: cands.filter(c => c.status.key === 'out').length,
+    pending: cands.filter(c => c.status.key === 'pending').length, inv, cands
+  };
+}
+function home() {
+  const all = leader() && view.scope === 'all', n = counts(all);
+  const stat = (v, en, zh, cls) => `<div class="stat ${cls || ''}"><b>${v}</b><span>${L(en, zh)}</span></div>`;
+  const waiting = n.inv.filter(i => i.status === 'open');
   return `<div class="stack">
-    <div class="card stack"><img class="team" src="team.jpg" alt="The REDEFINE team">
-    <div class="row"><h1 class="grow">${L('Candidates', '候选人')} (${people.length})</h1><button class="btn" id="refresh">${L('Refresh', '刷新')}</button></div>
-    <div class="field"><input id="q" type="search" placeholder="${L('Search name or phone', '搜索姓名或电话')}" aria-label="${L('Search name or phone', '搜索姓名或电话')}" value="${esc(view.q)}"></div></div>
-    <div class="stack" id="rows">${rows()}</div>
+    <div class="card stack">
+      <img class="team" src="team.jpg" alt="The REDEFINE team">
+      <div class="row"><h1 class="grow">${L('Hi', '你好')}, ${esc(me.name)}</h1><span class="chip low">${esc(me.title)}</span></div>
+      ${leader() ? `<div class="tabs seg"><button class="tab" data-scope="me" aria-selected="${!all}">${L('My candidates', '我的候选人')}</button><button class="tab" data-scope="all" aria-selected="${all}">${L('Whole team', '整个团队')}</button></div>` : ''}
+      <div class="stats">
+        ${stat(n.sent, 'CFG sent', '已发出')}${stat(n.answered, 'Answered', '已完成')}${stat(n.waiting, 'Waiting', '等待中')}
+        ${stat(n.in, 'Qualified', '合格', 'ok')}${stat(n.out, 'Disqualified', '不合格', 'bad')}${stat(n.pending, 'To assess', '待评估', 'warn')}
+      </div>
+      <button class="btn primary" id="newInv">+ ${L('Invite a candidate', '邀请候选人')}</button>
+    </div>
+    ${n.pending ? `<div class="card stack"><h2>${L('Assess these candidates', '请评估这些候选人')}</h2>
+      <p class="small muted">${L('Answer the three agent questions for each.', '为每位候选人回答三个问题。')}</p>
+      ${n.cands.filter(c => c.status.key === 'pending').slice(0, 5).map(personRow).join('')}</div>` : ''}
+    <div class="card stack"><h2>${L('Waiting for answers', '等待作答')} (${waiting.length})</h2>
+      ${waiting.length ? waiting.map(i => `<button class="person" data-inv="${esc(i.id)}"><span class="grow"><span class="name">${esc(i.name)}</span>
+        <span class="muted small" style="display:block">${L('Sent', '发出')} ${esc(day(i.at))}${all ? ' · ' + esc(memberName(i.agent)) : ''}${i.friend ? ' · ' + L('friend of', '朋友：') + ' ' + esc(i.friend) : ''}</span></span>
+        <span class="small muted">${L('Send again', '再发送')} ›</span></button>`).join('') : `<p class="muted small">${L('Nobody is waiting. Invite a candidate to start.', '目前没有等待中的邀请。')}</p>`}
+    </div>
+    <div class="row noprint"><span class="muted small grow">${L('Signed in as', '已登录：')} ${esc(me.name)} (${esc(me.title)})</span><button class="btn" id="refresh">${L('Refresh', '刷新')}</button><button class="btn" id="signout">${L('Sign out', '登出')}</button></div>
   </div>`;
 }
 
-function hexagon(s) {
-  const c = 150, r = 100, pt = (i, k) => {
-    const a = (-90 + i * 60) * Math.PI / 180;
-    return [+(c + r * k * Math.cos(a)).toFixed(1), +(c + r * k * Math.sin(a)).toFixed(1)];
+/* ---------- invite a candidate ---------- */
+function newInvite() {
+  bind.extra = () => {
+    document.getElementById('nf').onsubmit = async ev => {
+      ev.preventDefault();
+      const v = i => document.getElementById(i).value.trim(), e = document.getElementById('ne');
+      if (!v('nn')) return e.textContent = L('Please enter the candidate\'s name.', '请输入候选人名字。');
+      const b = ev.target.querySelector('.btn.primary'); b.disabled = true;
+      try {
+        const r = await post({op: 'newInvite', name: v('nn'), phone: v('np'), friend: v('nfr')});
+        data.invites.unshift(r.invite); view.invite = r.invite.id; view.tab = 'home'; render(); scrollTo(0, 0);
+      } catch (err) { e.textContent = errText(err); b.disabled = false; }
+    };
   };
-  const poly = f => CFG_RING.split('').map((t, i) => pt(i, f(t)).join(',')).join(' ');
-  const grid = [.25, .5, .75, 1].map(k => `<polygon points="${poly(() => k)}" fill="none" stroke="var(--rule)"/>`).join('');
-  const labels = CFG_RING.split('').map((t, i) => { const [x, y] = pt(i, 1.24); return `<text x="${x}" y="${y}" class="${'ESC'.includes(t) ? 't' : ''}">${t} ${s.types[t].pct}%</text>`; }).join('');
-  const label = CFG_RING.split('').map(t => t + ' ' + s.types[t].pct + '%').join(', ');
-  return `<svg class="hex" viewBox="0 0 300 300" role="img" aria-label="${L('Hexagon profile', '六边形结果')}: ${label}">${grid}<polygon points="${poly(t => Math.max(.03, s.types[t].pct / 100))}" fill="var(--stamp)" fill-opacity=".22" stroke="var(--stamp)" stroke-width="2"/>${labels}</svg>`;
+  return `<form class="card stack" id="nf" novalidate>
+    <button type="button" class="btn" id="back" style="align-self:flex-start">${L('Back', '返回')}</button>
+    <h1>${L('Invite a candidate', '邀请候选人')}</h1>
+    <p class="muted small">${L('Each candidate gets their own link and QR code, so their answers come back to you.', '每位候选人都有专属链接和二维码，作答结果会回到你这里。')}</p>
+    <div class="field"><label for="nn">${L('Candidate name', '候选人名字')}</label><input id="nn" maxlength="80" autocomplete="off"></div>
+    <div class="field"><label for="np">${L('Phone (optional, for WhatsApp)', '电话（可不填，用于 WhatsApp）')}</label><input id="np" type="tel" inputmode="tel" maxlength="20"></div>
+    <div class="field"><label for="nfr">${L('Whose friend? (optional)', '是谁的朋友？（可不填）')}</label><input id="nfr" maxlength="80" placeholder="${L('e.g. Jason', '例如：Jason')}"></div>
+    <p class="err" id="ne" role="alert"></p>
+    <button class="btn primary">${L('Create link and QR', '生成链接和二维码')}</button>
+  </form>`;
+}
+function qrSvg(text) { const q = qrcode(0, 'M'); q.addData(text); q.make(); return {svg: q.createSvgTag({cellSize: 6, margin: 2, scalable: true}), q}; }
+function qrPng(q, name) {
+  const n = q.getModuleCount(), cell = 12, pad = 4 * cell, c = document.createElement('canvas');
+  c.width = c.height = n * cell + pad * 2;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect(pad + k * cell, pad + r * cell, cell, cell);
+  c.toBlob(async blob => {
+    const file = new File([blob], `CFG-${name.replace(/[^\w]+/g, '-')}.png`, {type: 'image/png'});
+    if (navigator.canShare && navigator.canShare({files: [file]})) { try { await navigator.share({files: [file]}); return; } catch (e) { return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+  }, 'image/png');
+}
+function inviteSheet(i) {
+  const link = inviteLink(i.id), {svg, q} = qrSvg(link);
+  const msg = L(`Hi ${i.name}, it's ${me.name} from REDEFINE. Here is the Career Finding Guide I mentioned. It takes about 15 minutes and there are no right or wrong answers: ${link}`,
+    `${i.name} 你好，我是 REDEFINE 的 ${me.name}。这是我提到的职涯探索指南，约 15 分钟，答案没有对错：${link}`);
+  bind.extra = () => {
+    on('copyInv', async () => { try { await navigator.clipboard.writeText(msg); document.getElementById('copyInv').textContent = L('Copied', '已复制'); } catch (e) {} });
+    on('saveQr', () => qrPng(q, i.name));
+    on('cancelInv', async () => {
+      if (!confirm(L('Cancel this invite? The link will stop working.', '取消这个邀请？链接将失效。'))) return;
+      await post({op: 'cancelInvite', id: i.id});
+      data.invites = data.invites.filter(x => x.id !== i.id); view.invite = null; render();
+    });
+  };
+  return `<div class="card stack">
+    <button class="btn" id="back" style="align-self:flex-start">${L('Back', '返回')}</button>
+    <h1>${esc(i.name)}</h1>
+    <p class="muted small">${i.status === 'done' ? L('Answered', '已完成') : L('Waiting for answers', '等待作答')} · ${L('Sent', '发出')} ${esc(day(i.at))}${i.friend ? ' · ' + L('friend of', '朋友：') + ' ' + esc(i.friend) : ''}</p>
+    <div class="qrbox">${svg}</div>
+    <p class="small muted">${L('Let them scan this, or send the link on WhatsApp.', '让对方扫描二维码，或通过 WhatsApp 发送链接。')}</p>
+    <p class="link">${esc(link)}</p>
+    <a class="btn primary" href="${esc(wa(i.phone, msg))}" target="_blank" rel="noopener">${L('Send on WhatsApp', '用 WhatsApp 发送')}</a>
+    <div class="row"><button class="btn grow" id="copyInv">${L('Copy message', '复制讯息')}</button><button class="btn grow" id="saveQr">${L('Save QR', '保存二维码')}</button></div>
+    ${i.status === 'open' ? `<button class="btn" id="cancelInv" style="color:var(--err)">${L('Cancel invite', '取消邀请')}</button>` : ''}
+  </div>`;
 }
 
+/* ---------- candidate list ---------- */
+const chip = b => `<span class="chip ${b}">${esc(T(CFG_BANDS[b]))}</span>`;
+const statusChip = s => `<span class="chip st-${s.key}">${esc(T(s.label))}</span>`;
+function personRow(c) {
+  const from = leader() ? (c.agent ? memberName(c.agent) : L('Unassigned', '未分配')) : '';
+  return `<button class="person" data-id="${esc(c.id)}">
+    <span class="grow"><span class="name">${esc(c.name)}</span><span class="muted small" style="display:block">${L('Age', '年龄')} ${esc(c.age)} · ${esc(day(c.at))}${from ? ' · ' + esc(from) : ''}</span>
+      <span class="row" style="gap:4px;margin-top:4px">${statusChip(c.status)}${c.wish && c.wish.more === 'yes' ? `<span class="chip strong">${L('Wants to know more', '想了解更多')}</span>` : ''}</span></span>
+    <span style="text-align:right"><span class="code">${c.score.code}</span><br>${chip(c.comment.band)}</span>
+  </button>`;
+}
+function list() {
+  const f = view.q.trim().toLowerCase();
+  const shown = data.candidates.filter(c => (!f || c.name.toLowerCase().includes(f) || c.contact.includes(f))
+    && (view.agent === 'all' || (view.agent === 'none' ? !c.agent : c.agent === view.agent)));
+  bind.extra = () => {
+    const q = document.getElementById('q');
+    q.oninput = () => { view.q = q.value; const pos = q.selectionStart; render(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
+    const a = document.getElementById('ag'); if (a) a.onchange = () => { view.agent = a.value; render(); };
+  };
+  return `<div class="stack">
+    <div class="card stack">
+      <div class="row"><h1 class="grow">${L('Candidates', '候选人')} (${shown.length})</h1><button class="btn" id="refresh">${L('Refresh', '刷新')}</button></div>
+      <div class="field"><input id="q" type="search" placeholder="${L('Search name or phone', '搜索姓名或电话')}" aria-label="${L('Search name or phone', '搜索姓名或电话')}" value="${esc(view.q)}"></div>
+      ${leader() ? `<div class="field"><select id="ag" aria-label="${L('Agent', '顾问')}"><option value="all">${L('All agents', '所有顾问')}</option><option value="none" ${view.agent === 'none' ? 'selected' : ''}>${L('Unassigned', '未分配')}</option>
+        ${data.members.map(m => `<option value="${esc(m.id)}" ${view.agent === m.id ? 'selected' : ''}>${esc(m.name)} (${esc(m.title)})</option>`).join('')}</select></div>` : ''}
+    </div>
+    <div class="stack" id="rows">${shown.length ? shown.map(personRow).join('') : `<p class="card muted">${data.candidates.length ? L('No match.', '没有符合的结果。') : L('No candidates yet. Invite one from Home.', '还没有候选人，请到主页邀请。')}</p>`}</div>
+  </div>`;
+}
+
+/* ---------- one candidate ---------- */
+const bullets = items => `<ul class="c">${items.map(x => `<li>${esc(T(x))}</li>`).join('')}</ul>`;
 function marks(s) {
   const types = CFG_RING.split(''), top = s.order.slice(0, 3);
   const sum = (o, id) => types.reduce((n, t) => n + o[id][t], 0);
@@ -149,69 +299,172 @@ function marks(s) {
     <tr><td>${L('Ability (2+4)', '能力（2+4）')}</td>${types.map(t => `<td>${s.types[t].ability}%</td>`).join('')}<td></td></tr>
     </tbody></table></div>`;
 }
-
-function picks(p) {
+function picks(c) {
   return CFG_SECTIONS.map(sec => {
-    const items = CFG_ITEMS.map((q, i) => Object.assign({v: +p.answers[i]}, q)).filter(q => q.section === sec.id);
+    const items = CFG_ITEMS.map((q, i) => Object.assign({v: +c.answers[i]}, q)).filter(q => q.section === sec.id);
     const body = CFG_RING.split('').map(t => {
-      const list = items.filter(q => q.type === t && (q.kind === 'scale' || q.v === 1));
-      const words = list.map(q => esc(L(q.en, q.zh)) + (q.kind === 'scale' ? ` (${q.v})` : '')).join('; ');
+      const words = items.filter(q => q.type === t && (q.kind === 'scale' || q.v === 1)).map(q => esc(L(q.en, q.zh)) + (q.kind === 'scale' ? ` (${q.v})` : '')).join('; ');
       return `<p><b>${t} ${esc(T(CFG_NAMES[t]))}:</b> ${words || '-'}</p>`;
     }).join('');
     return `<details><summary>${sec.id}. ${L(sec.name, sec.zh)}</summary><div class="ticks">${body}</div></details>`;
   }).join('');
 }
-
-const bullets = list => `<ul class="c">${list.map(x => `<li>${esc(T(x))}</li>`).join('')}</ul>`;
-
-function detail(p) {
-  const s = p.score, c = p.comment, digits = p.contact.replace(/\D/g, ''), wa = digits.startsWith('0') ? '6' + digits : digits;
+function bars(cur, ideal) {
+  return `<div class="lv"><span style="width:${cur * 10}%" class="now"></span></div><div class="lv"><span style="width:${ideal * 10}%" class="want"></span></div>`;
+}
+function wishCard(c) {
+  const w = c.wish;
+  if (!w) return `<div class="card stack"><h2>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</h2><p class="muted">${L('Answered before career wishes were added to the form.', '此候选人作答时表格还没有职涯心愿部分。')}</p></div>`;
+  const others = w.picked.filter(k => !c.nbri.top.some(f => f.k === k)).map(k => T(nbriFactor(k).slice(1, 3))).concat(w.other && !c.nbri.top.some(f => f.k === 'other') ? [w.other] : []);
+  return `<div class="card stack">
+    <h2>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</h2>
+    <p><b>${L('Wants to know more about a career that gives all three', '是否想了解能实现这三项的事业')}:</b> <span class="chip ${w.more === 'yes' ? 'strong' : w.more === 'maybe' ? 'explore' : 'low'}">${esc(T(NBRI_MORE[w.more]))}</span></p>
+    ${w.rows.map(r => `<div class="wish ${r === w.biggest ? 'big' : ''}">
+      <div class="row"><b class="grow">#${r.rank} ${esc(T(r.label))}</b><span class="small">${L('Now', '现在')} <b>${r.cur}</b> → ${L('Ideal', '理想')} <b>${r.ideal}</b> · ${L('gap', '差距')} <b>${r.gap}</b></span></div>
+      ${bars(r.cur, r.ideal)}
+      ${r.why ? `<p class="small"><b>${L('Why', '原因')}:</b> “${esc(r.why)}”</p>` : ''}
+      ${r.ten ? `<p class="small"><b>${L('A 10 looks like', '10 分的样子')}:</b> “${esc(r.ten)}”</p>` : ''}
+    </div>`).join('')}
+    <p class="small muted">${L('Biggest gap', '差距最大')}: <b>${esc(T(w.biggest.label))}</b>. ${L('Start the conversation there.', '从这里开始对谈。')}</p>
+    ${others.length ? `<p class="small"><b>${L('Also important to them', '其他重要的项目')}:</b> ${others.map(esc).join(', ')}</p>` : ''}
+    <h3>${L('Talking points', '对谈要点')}</h3>${bullets(w.rows.map(r => NBRI_TALK[r.k]))}
+  </div>`;
+}
+function assessCard(c) {
+  const a = (c.assess && c.assess.a) || [null, null, null];
+  bind.extra = (prev => () => {
+    if (prev) prev();
+    app.querySelectorAll('[data-qa]').forEach(b => b.onclick = async () => {
+      const i = +b.dataset.qa, v = b.dataset.v === 'y', next = a.slice(); next[i] = next[i] === v ? null : v;
+      app.querySelectorAll('[data-qa]').forEach(x => { x.disabled = true; });
+      try { const r = await post({op: 'assess', id: c.id, a: next}); c.assess = r.assess; enrich(c); } catch (e) { alert(errText(e)); }
+      render();
+    });
+  })(bind.extra);
+  return `<div class="card stack assess st-${c.status.key}">
+    <div class="row"><h2 class="grow">${L('Your assessment', '你的评估')}</h2>${statusChip(c.status)}</div>
+    <p class="small muted">${L('Any Yes qualifies. Three No answers disqualify the candidate.', '任何一项是「是」即合格；三项都「否」即不合格。')}</p>
+    ${AGENT_QUESTIONS.map((q, i) => `<div class="qa"><p>${i + 1}. ${esc(T(q))}</p><div class="opts">
+      <button type="button" class="opt" data-qa="${i}" data-v="y" aria-pressed="${a[i] === true}">${L('Yes', '是')}</button>
+      <button type="button" class="opt" data-qa="${i}" data-v="n" aria-pressed="${a[i] === false}">${L('No', '否')}</button></div></div>`).join('')}
+    ${c.assess && c.assess.by ? `<p class="small muted">${L('Answered by', '评估人')} ${esc(c.assess.by)} · ${esc(when(c.assess.at))}</p>` : ''}
+  </div>`;
+}
+function shareCard(c) {
+  const sh = c.share, parts = sh ? sh.parts : 'cn';
+  const link = sh && resultLink(sh.token);
+  const msg = link && L(`Hi ${c.name}, here are your Career Finding Guide results. Let's go through them together soon: ${link}`,
+    `${c.name} 你好，这是你的职涯探索结果，我们找时间一起聊聊：${link}`);
+  bind.extra = (prev => () => {
+    if (prev) prev();
+    on('mkShare', async () => {
+      const p = (document.getElementById('shC').checked ? 'c' : '') + (document.getElementById('shN').checked ? 'n' : '');
+      const e = document.getElementById('she');
+      if (!p) return e.textContent = L('Choose at least one result.', '请至少选一项结果。');
+      try { const r = await post({op: 'share', id: c.id, parts: p}); c.share = r.share; render(); } catch (err) { e.textContent = errText(err); }
+    });
+    on('copyRes', async () => { try { await navigator.clipboard.writeText(msg); document.getElementById('copyRes').textContent = L('Copied', '已复制'); } catch (e) {} });
+  })(bind.extra);
+  return `<div class="card stack noprint">
+    <h2>${L('Send results to the candidate', '发送结果给候选人')}</h2>
+    <p class="small muted">${L('They see their Holland code, the types explained, and their career wishes. They never see the fit result, your assessment or these notes.', '对方会看到霍兰德代码、类型说明和职涯心愿，不会看到匹配结果、你的评估或这些备注。')}</p>
+    <label class="check"><input type="checkbox" id="shC" ${parts.includes('c') ? 'checked' : ''}><span>${L('CFG result', 'CFG 结果')}</span></label>
+    <label class="check"><input type="checkbox" id="shN" ${parts.includes('n') ? 'checked' : ''} ${c.nbri ? '' : 'disabled'}><span>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</span></label>
+    <p class="err" id="she" role="alert"></p>
+    <button class="btn ${sh ? '' : 'primary'}" id="mkShare">${sh ? L('Update what they can see', '更新对方可看到的内容') : L('Create result link', '生成结果链接')}</button>
+    ${sh ? `<p class="link">${esc(link)}</p>
+      <a class="btn primary" href="${esc(wa(c.contact, msg))}" target="_blank" rel="noopener">${L('Send on WhatsApp', '用 WhatsApp 发送')}</a>
+      <div class="row"><button class="btn grow" id="copyRes">${L('Copy message', '复制讯息')}</button><a class="btn grow" href="${esc(link)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none;color:inherit">${L('Preview', '预览')}</a></div>` : ''}
+  </div>`;
+}
+function leaderCard(c) {
+  if (!leader()) return '';
+  bind.extra = (prev => () => {
+    if (prev) prev();
+    const s = document.getElementById('asg');
+    s.onchange = async () => { try { await post({op: 'assign', id: c.id, agent: s.value}); c.agent = s.value; render(); } catch (e) { alert(errText(e)); } };
+    on('del', async () => {
+      if (!confirm(L('Delete this candidate permanently? This cannot be undone.', '确定永久删除这位候选人？此操作无法复原。'))) return;
+      try { await post({op: 'delete', id: c.id}); data.candidates = data.candidates.filter(x => x.id !== c.id); view.id = null; render(); } catch (e) { alert(errText(e)); }
+    });
+  })(bind.extra);
+  return `<div class="card stack noprint">
+    <h2>${L('Leader', '主管')}</h2>
+    <div class="field"><label for="asg">${L('Agent in charge', '负责顾问')}</label><select id="asg"><option value="">${L('Unassigned', '未分配')}</option>
+      ${data.members.map(m => `<option value="${esc(m.id)}" ${c.agent === m.id ? 'selected' : ''}>${esc(m.name)} (${esc(m.title)})</option>`).join('')}</select></div>
+    <button class="btn" id="del" style="color:var(--err)">${L('Delete candidate', '删除候选人')}</button>
+  </div>`;
+}
+function detail(c) {
+  const s = c.score, cm = c.comment;
   const cons = {1: L('Adjacent, consistent', '相邻，方向一致'), 2: L('One apart, fairly consistent', '相隔一型，尚算一致'), 3: L('Opposite, mixed interests', '相对，兴趣分歧')}[s.consistency] || L('Same', '相同');
-  return `<div class="stack">
-    <button class="btn noprint" id="back" style="align-self:flex-start">${L('Back', '返回')}</button>
-    <div class="card result-head">
+  const inv = data.invites.find(i => i.id === c.invite);
+  const source = [c.agent ? L('Agent', '顾问') + ': ' + esc(memberName(c.agent) || '-') : L('Unassigned', '未分配'),
+    inv && inv.friend ? L('friend of', '朋友：') + ' ' + esc(inv.friend) : '', c.referrer ? L('says invited by', '自称由此人邀请') + ' ' + esc(c.referrer) : ''].filter(Boolean).join(' · ');
+  bind.extra = () => on('print', () => print());
+  const head = `<div class="card result-head">
       <div class="stack">
-        <div><h1>${esc(p.name)}</h1>
-        <p class="muted small">${L('Age', '年龄')} ${esc(p.age)} · <a href="https://wa.me/${esc(wa)}" style="color:inherit">${esc(p.contact)}</a> · ${esc(when(p.at))}</p></div>
-        <div class="row"><span class="code" style="font-size:28px">${s.code}</span>${chip(c.band)}</div>
+        <div><h1>${esc(c.name)}</h1>
+        <p class="muted small">${L('Age', '年龄')} ${esc(c.age)} · <a href="https://wa.me/${esc(waNumber(c.contact))}" style="color:inherit">${esc(c.contact)}</a> · ${esc(when(c.at))}</p>
+        <p class="muted small">${source}</p></div>
+        <div class="row"><span class="code" style="font-size:28px">${s.code}</span>${chip(cm.band)}${statusChip(c.status)}</div>
         <table>
           <tr><td>${L('Agent match (0-28)', '顾问匹配度（0-28）')}</td><td><b>${s.match}</b></td></tr>
           <tr><td>${L('Consistency', '一致性')}</td><td>${cons}</td></tr>
           <tr><td>${L('Differentiation', '区分度')}</td><td>${s.range} ${L('points', '分')}</td></tr>
         </table>
       </div>
-      ${hexagon(s)}
-    </div>
-    ${c.flags.length ? `<div class="notice"><b>${L('Check these first', '请先留意')}</b>${bullets(c.flags)}</div>` : ''}
-    <div class="card stack"><h2>${L('Marks by section', '各部分分数')}</h2>${marks(s)}</div>
+      ${cfgHexagon(s, 'ESC', L('Hexagon profile', '六边形结果'))}
+    </div>`;
+  const cards = [assessCard(c), wishCard(c)];
+  return `<div class="stack">
+    <button class="btn noprint" id="back" style="align-self:flex-start">${L('Back', '返回')}</button>
+    ${head}${cards.join('')}
+    ${cm.flags.length ? `<div class="notice"><b>${L('Check these first', '请先留意')}</b>${bullets(cm.flags)}</div>` : ''}
+    <div class="card stack"><h2>${L('CFG marks by section', 'CFG 各部分分数')}</h2>${marks(s)}</div>
     <div class="card stack">
-      <h2>${L('Comment', '评语')}</h2>
-      ${c.summary.map(x => `<p>${esc(T(x))}</p>`).join('')}
-      <h3>${L('Strengths', '优势')}</h3>${bullets(c.strengths)}
-      ${c.watch.length ? `<h3>${L('Watch-outs', '留意事项')}</h3>${bullets(c.watch)}` : ''}
-      <h3>${L('Ask in the conversation', '对谈时可以问')}</h3>${bullets(c.ask)}
+      <h2>${L('CFG comment', 'CFG 评语')}</h2>
+      ${cm.summary.map(x => `<p>${esc(T(x))}</p>`).join('')}
+      <h3>${L('Strengths', '优势')}</h3>${bullets(cm.strengths)}
+      ${cm.watch.length ? `<h3>${L('Watch-outs', '留意事项')}</h3>${bullets(cm.watch)}` : ''}
+      <h3>${L('Ask in the conversation', '对谈时可以问')}</h3>${bullets(cm.ask)}
       <p class="muted small">${L('This shows interests and self-rated ability, not proven performance. Use it to guide a conversation, not as the only reason to accept or reject someone.', '此结果反映兴趣和自我评估的能力，并不代表实际表现。请用来引导对谈，不要作为录取或拒绝的唯一依据。')}</p>
     </div>
-    <div class="card stack"><h2>${L('Their answers', '对方的答案')}</h2><p class="muted small">${L('Items answered Like or Yes, and Section 4 ratings.', '选“喜欢”或“是”的项目及第四部分评分。')}</p>${picks(p)}</div>
-    <div class="row noprint">
-      <button class="btn" id="print">${L('Print or save PDF', '打印或存为 PDF')}</button>
-      <span class="grow"></span>
-      <button class="btn" id="del" style="color:var(--err)">${L('Delete', '删除')}</button>
+    <div class="card stack"><h2>${L('Their CFG answers', 'CFG 答案')}</h2><p class="muted small">${L('Items answered Like or Yes, and Section 4 ratings.', '选“喜欢”或“是”的项目及第四部分评分。')}</p>${picks(c)}</div>
+    ${shareCard(c)}${leaderCard(c)}
+    <div class="row noprint"><button class="btn" id="print">${L('Print or save PDF', '打印或存为 PDF')}</button></div>
+  </div>`;
+}
+
+/* ---------- team (leaders) ---------- */
+function team() {
+  const rows = data.members.map(m => {
+    const inv = data.invites.filter(i => i.agent === m.id), cs = data.candidates.filter(c => c.agent === m.id);
+    return {m, sent: inv.length, answered: cs.length, in: cs.filter(c => c.status.key === 'in').length, out: cs.filter(c => c.status.key === 'out').length};
+  });
+  const un = data.candidates.filter(c => !c.agent).length;
+  bind.extra = () => app.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    if (!confirm(L(`Remove ${b.dataset.name}? They are signed out and cannot sign in again. Their candidates stay.`, `移除 ${b.dataset.name}？对方会被登出且无法再登录，候选人资料会保留。`))) return;
+    try { await post({op: 'removeMember', id: b.dataset.rm}); await sync(); render(); } catch (e) { alert(errText(e)); }
+  });
+  return `<div class="stack">
+    <div class="card stack"><div class="row"><h1 class="grow">${L('Team', '团队')}</h1><button class="btn" id="refresh">${L('Refresh', '刷新')}</button></div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>${L('Agent', '顾问')}</th><th>${L('Sent', '发出')}</th><th>${L('Answered', '完成')}</th><th>${L('Qualified', '合格')}</th><th>${L('Disq.', '不合格')}</th></tr></thead>
+        <tbody>${rows.map(r => `<tr><td>${esc(r.m.name)} <small>${esc(r.m.title)}</small></td><td>${r.sent}</td><td>${r.answered}</td><td>${r.in}</td><td>${r.out}</td></tr>`).join('')}
+        <tr><td>${L('Unassigned', '未分配')}</td><td>-</td><td>${un}</td><td></td><td></td></tr></tbody></table></div>
+    </div>
+    <div class="card stack"><h2>${L('Members', '成员')} (${data.members.length})</h2>
+      <p class="small muted">${L('Agents join with the team code. Remove someone who has left the team.', '顾问用团队代码加入。成员离开时可将其移除。')}</p>
+      ${data.members.map(m => `<div class="row member"><span class="grow">${esc(m.name)} <small class="muted">${esc(m.title)}</small></span>${m.id === me.id ? `<span class="small muted">${L('You', '你')}</span>` : `<button class="btn" data-rm="${esc(m.id)}" data-name="${esc(m.name)}">${L('Remove', '移除')}</button>`}</div>`).join('')}
     </div>
   </div>`;
 }
 
-function share() {
-  return `<div class="card stack">
-    <h1>${L('Candidate link', '候选人链接')}</h1>
-    <p class="muted">${L('Candidates do not see their score. Results appear here after they submit.', '候选人看不到分数。提交后结果会显示在这里。')}</p>
-    <img class="qr" src="qr.png" alt="${L('QR code for the Career Finding Guide', '职涯探索指南二维码')}">
-    <p class="link">${esc(LINK)}</p>
-    <div class="row"><button class="btn primary" id="copy">${L('Copy link', '复制链接')}</button><a class="btn" href="qr.png" download="CFG-QR.png" style="text-decoration:none;color:inherit;display:inline-flex;align-items:center">${L('Download QR', '下载二维码')}</a></div>
-  </div>`;
-}
-
-code ? open() : gate();
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && me && !document.querySelector('input:focus, textarea:focus')) { try { await sync(); render(); } catch (e) {} }
+});
+open();
 </script>
 </body>
 </html>
