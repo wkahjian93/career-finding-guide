@@ -173,3 +173,5 @@ a.btn.primary { color: var(--stamp-ink); }
 .type { border-top: 1px solid var(--rule-2); padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .member { border-top: 1px solid var(--rule-2); padding-top: 8px; }
 @media (max-width: 480px) { .chips { grid-template-columns: 1fr; } }
+
+.toc { border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r); font-size: 13px; padding: 4px 8px; min-height: 32px; white-space: nowrap; }

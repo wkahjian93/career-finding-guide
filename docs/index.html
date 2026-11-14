@@ -35,7 +35,7 @@ const PAGES = [];
   });
 }
 /* After the CFG pages come the career wishes (NBRI): pick, rank, three factors, last question. */
-const NB = PAGES.length, NB_STEPS = 6;
+const NB = PAGES.length, NB_STEPS = 6, REVIEW = NB + NB_STEPS;   // REVIEW: checklist of anything skipped, then Submit
 
 const fresh = () => ({id: id(), page: -1, name: '', contact: '', age: '', answers: {}, ms: 0, invite: INVITE, agent: '', referrer: '',
   nb: {picked: [], other: '', order: [], f: {}, more: ''}});
@@ -45,14 +45,16 @@ if (!st.nb) st.nb = fresh().nb;
 let started = Date.now();
 function spent() { return st.ms + (Date.now() - started); }
 function keep() { st.ms = spent(); started = Date.now(); save(); }
-function go(page) { st.page = page; keep(); render(); scrollTo(0, 0); }
+// ret: opened from the checklist, so Next returns there.
+function go(page, ret) { st.page = page; st.ret = !!ret; keep(); render(); scrollTo(0, 0); }
+const nextPage = () => st.ret ? REVIEW : st.page + 1;
 
 function render() {
   if (!API) return closed();
   if (st.page < 0) return welcome();
   if (st.page < NB) return page();
   if (st.page < NB + NB_STEPS) return wishes(st.page - NB);
-  finish();
+  review();
 }
 
 function closed() {
@@ -104,16 +106,22 @@ function welcome() {
 
 function topBar(label, count, total) {
   return `<div class="top">
-      <div class="row small muted"><span class="grow">${label}</span><span>${count} / ${total}</span></div>
+      <div class="row small muted"><span class="grow">${label}</span><span id="cnt">${count} / ${total}</span><button type="button" class="toc" id="toc">Checklist 清单</button></div>
       <div class="bar"><i style="width:${count / total * 100}%"></i></div>
     </div>`;
 }
-function navButtons(last) {
-  return `<p class="err" id="e" role="alert"></p>
+function navButtons() {
+  const label = st.ret ? 'Back to checklist 返回清单' : nextPage() === REVIEW ? 'Check and submit 检查并提交' : 'Next 下一步';
+  return `<p class="small muted">You can skip and come back later. 可以先跳过，稍后再回来作答。</p>
       <div class="row">
         <button type="button" class="btn" id="back">Back 上一步</button>
-        <button type="button" class="btn primary grow" id="next">${last ? 'Submit 提交' : 'Next 下一步'}</button>
+        <button type="button" class="btn primary grow" id="next">${label}</button>
       </div>`;
+}
+function bindNav(leave) {
+  document.getElementById('back').onclick = () => go(st.page - 1);
+  document.getElementById('next').onclick = () => { if (leave) leave(); go(nextPage()); };
+  document.getElementById('toc').onclick = () => { if (leave) leave(); go(REVIEW); };
 }
 
 function page() {
@@ -132,7 +140,7 @@ function page() {
         <p class="small muted" style="margin-bottom:12px">Part ${p.part} of ${p.parts} 第 ${p.part} / ${p.parts} 组${s.kind === 'scale' ? '<br>Use each number only once in this group. Tap a chosen number again to clear it.<br>每个数字在这一组只能用一次。再按一次已选的数字可取消。' : ''}</p>
         ${p.items.map(q => `<div class="q" id="q${q.at}"><div class="qt">${esc(q.en)}<span class="zh">${esc(q.zh)}</span></div>${buttons(q)}</div>`).join('')}
       </div>
-      ${navButtons(false)}
+      ${navButtons()}
     </div>`;
   const sync = () => {
     app.querySelectorAll('.opt').forEach(o => {
@@ -141,7 +149,7 @@ function page() {
       if (s.kind === 'scale') o.classList.toggle('taken', p.items.some(i => i.at !== q && st.answers[i.at] === v));
     });
     const count = Object.keys(st.answers).length;
-    app.querySelector('.top span:last-child').textContent = count + ' / ' + CFG_ITEMS.length;
+    document.getElementById('cnt').textContent = count + ' / ' + CFG_ITEMS.length;
     app.querySelector('.bar i').style.width = count / CFG_ITEMS.length * 100 + '%';
   };
   app.querySelectorAll('.opt').forEach(b => b.onclick = () => {
@@ -156,16 +164,7 @@ function page() {
     sync(); keep();
   });
   sync();
-  document.getElementById('back').onclick = () => go(st.page - 1);
-  document.getElementById('next').onclick = () => {
-    const miss = p.items.filter(q => !(q.at in st.answers));
-    miss.forEach(q => document.getElementById('q' + q.at).classList.add('missing'));
-    if (miss.length) {
-      document.getElementById('e').textContent = 'Please answer every question. 请回答所有问题。';
-      return document.getElementById('q' + miss[0].at).scrollIntoView({behavior: 'smooth', block: 'center'});
-    }
-    go(st.page + 1);
-  };
+  bindNav();
 }
 
 /* ---------- Section 5: career wishes (NBRI) ---------- */
@@ -179,12 +178,14 @@ function syncOrder() {
 
 function wishes(step) {
   const view = [pickStep, rankStep, factorStep, factorStep, factorStep, moreStep][step];
-  app.innerHTML = topBar('Section 5 of 5 · Career wishes 职涯心愿', step, NB_STEPS) + `<div class="stack">${view.html(step)}${navButtons(step === NB_STEPS - 1)}</div>`;
+  app.innerHTML = topBar('Section 5 of 5 · Career wishes 职涯心愿', step, NB_STEPS) + `<div class="stack">${view.html(step)}${navButtons()}</div>`;
   if (view.bind) view.bind(step);
-  const err = m => { document.getElementById('e').textContent = m; return false; };
-  document.getElementById('back').onclick = () => go(st.page - 1);
-  document.getElementById('next').onclick = () => { if (view.check(step, err) !== false) go(st.page + 1); };
+  bindNav(() => { syncOrder(); keep(); });
+  const goPick = document.getElementById('goPick');
+  if (goPick) goPick.onclick = () => go(NB);
 }
+const needPicks = () => `<div class="card stack"><p class="notice">First choose at least 3 things that matter to you.<br>请先选出至少 3 项对你重要的事。</p>
+  <button type="button" class="btn" id="goPick">Choose now 现在去选</button></div>`;
 
 const pickStep = {
   html: () => `<div class="card small">In your ideal career or business, what would be really important to you? Choose every one that matters, at least 3.<span class="zh">在理想的职业或事业中，什么对你真的很重要？选出所有重要的项目，至少 3 项。</span></div>
@@ -203,13 +204,13 @@ const pickStep = {
     });
     document.getElementById('oth').oninput = e => { nb().other = e.target.value; count(); keep(); };
     count();
-  },
-  check: (s, err) => { if (picks().length < 3) return err('Please choose at least 3. 请至少选 3 项。'); syncOrder(); keep(); }
+  }
 };
 
 const rankStep = {
   html() {
     syncOrder();
+    if (picks().length < 3) return needPicks();
     return `<div class="card small">If you could have only three, which matter most? Drag <b>≡</b> to put your most important at the top. Only your top 3 count.<span class="zh">如果只能选三项，哪三项最重要？按住 <b>≡</b> 拖动，把最重要的放在最上面。只有前三项会计算。</span></div>
       <ol class="rank card" id="rank">${nb().order.map(k => `<li class="rk" data-k="${k}"><span class="handle" aria-hidden="true">≡</span><b class="num"></b>
         <span class="grow">${esc(label(k)[0])}<span class="zh">${esc(label(k)[1])}</span></span>
@@ -217,6 +218,7 @@ const rankStep = {
   },
   bind() {
     const list = document.getElementById('rank');
+    if (!list) return;
     const commit = () => {
       nb().order = [...list.children].map(li => li.dataset.k);
       [...list.children].forEach((li, i) => { li.classList.toggle('in3', i < 3); li.querySelector('.num').textContent = i + 1; });
@@ -246,8 +248,7 @@ const rankStep = {
       addEventListener('pointermove', move, {passive: false}); addEventListener('pointerup', end); addEventListener('pointercancel', end);
     });
     commit();
-  },
-  check: () => {}
+  }
 };
 
 function slider(key, v, f, title) {
@@ -261,6 +262,8 @@ function slider(key, v, f, title) {
 }
 const factorStep = {
   html(step) {
+    syncOrder();
+    if (picks().length < 3) return needPicks();
     const i = step - 2, k = nb().order[i], f = k === 'other' ? NBRI_OTHER : nbriFactor(k), a = nb().f[k] || (nb().f[k] = {}), name = label(k);
     return `<div class="card stack">
       <p class="small muted">Your number ${i + 1} 你的第 ${i + 1} 项</p>
@@ -272,6 +275,7 @@ const factorStep = {
     </div>`;
   },
   bind(step) {
+    if (picks().length < 3) return;
     const a = nb().f[nb().order[step - 2]];
     ['cur', 'ideal'].forEach(key => {
       const r = document.getElementById('r_' + key);
@@ -284,15 +288,13 @@ const factorStep = {
     });
     document.getElementById('why').oninput = e => { a.why = e.target.value; keep(); };
     document.getElementById('ten').oninput = e => { a.ten = e.target.value; keep(); };
-  },
-  check(step, err) {
-    const a = nb().f[nb().order[step - 2]];
-    if (!a.cur || !a.ideal) return err('Please drag both levels. 请拖动两个分数。');
   }
 };
 
 const moreStep = {
   html() {
+    syncOrder();
+    if (picks().length < 3) return needPicks();
     const three = nb().order.slice(0, 3).map(label);
     return `<div class="card stack">
       <p>Imagine a career that lets you achieve all three: <b>${three.map(x => esc(x[0])).join(', ')}</b>.<span class="zh">想象有一份事业能同时实现这三项：${three.map(x => '「' + esc(x[1]) + '」').join('')}。</span></p>
@@ -307,9 +309,45 @@ const moreStep = {
       app.querySelectorAll('.opt.big').forEach(o => o.setAttribute('aria-pressed', o === b));
       keep();
     });
-  },
-  check: (s, err) => { if (!nb().more) return err('Please choose one. 请选择一项。'); }
+  }
 };
+
+/* ---------- Checklist: everything skipped, with a way back, then Submit ---------- */
+function todo() {
+  syncOrder();
+  const list = PAGES.map((p, i) => {
+    const left = p.items.filter(q => !(q.at in st.answers)).length;
+    return {page: i, left, label: `${p.section.id}. ${p.section.name} ${p.section.zh} · Part ${p.part} 第 ${p.part} 组`, what: `${left} unanswered 未答`};
+  });
+  const n = picks().length;
+  list.push({page: NB, left: n >= 3 ? 0 : 3 - n, label: '5. What matters to you 对你重要的事', what: `choose ${3 - n} more 还需选 ${3 - n} 项`});
+  [0, 1, 2].forEach(i => {
+    const k = n >= 3 && nb().order[i], a = k && nb().f[k];
+    list.push({page: NB + 2 + i, left: a && a.cur && a.ideal ? 0 : 1, label: `5. Your number ${i + 1} 你的第 ${i + 1} 项${k ? ' · ' + label(k)[0] : ''}`, what: 'levels not set 未设定分数'});
+  });
+  list.push({page: NB + 5, left: nb().more ? 0 : 1, label: '5. Would you like to know more? 是否想进一步了解', what: 'not answered 未回答'});
+  return list;
+}
+function review() {
+  const open = todo().filter(x => x.left), done = Object.keys(st.answers).length;
+  app.innerHTML = topBar('Checklist 检查清单', done, CFG_ITEMS.length) + `<div class="stack">
+    <div class="card stack">
+      <h2>${open.length ? 'Almost there 就快完成了' : 'All answered 全部完成'}</h2>
+      <p>${open.length ? `${open.length} page${open.length > 1 ? 's' : ''} still need answers. Tap one to go back and finish it.<span class="zh">还有 ${open.length} 页未完成，点一下回去作答。</span>`
+        : 'Thank you. You can still go back and change anything before you submit.<span class="zh">谢谢！提交前仍可回去修改任何答案。</span>'}</p>
+      ${open.map(x => `<button type="button" class="person" data-go="${x.page}"><span class="grow"><span class="name">${esc(x.label)}</span><span class="small err" style="display:block">${esc(x.what)}</span></span><span>›</span></button>`).join('')}
+    </div>
+    <div class="row">
+      <button type="button" class="btn" id="back">Back 上一步</button>
+      <button type="button" class="btn primary grow" id="submit" ${open.length ? 'disabled' : ''}>Submit 提交</button>
+    </div>
+    ${open.length ? '<p class="small muted">Submit unlocks when every page is answered. 所有页面作答后才能提交。</p>' : ''}
+  </div>`;
+  app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(+b.dataset.go, true));
+  document.getElementById('back').onclick = () => go(REVIEW - 1);
+  document.getElementById('toc').hidden = true;
+  document.getElementById('submit').onclick = () => { if (!todo().some(x => x.left)) finish(); };
+}
 
 async function finish() {
   app.innerHTML = `<div class="card stack masthead" style="margin-top:24px"><h2>Sending your answers…</h2><span class="zh">正在提交…</span></div>`;
