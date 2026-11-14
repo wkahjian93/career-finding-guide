@@ -8,7 +8,7 @@ const N = require('../docs/nbri.js');
 let passed = 0;
 const check = (name, f) => { f(); passed++; if (process.env.VERBOSE) console.log('ok', name); };
 
-const TEAM = 'team-code-123', LEADER = 'leader-code-12345';
+const TEAM = 'team12', LEADER = 'leader-code-12345';
 const {call, props, books, ctx} = load({TEAM_CODE: TEAM, LEADER_CODE: LEADER});
 const answers = CFG_ITEMS.map((q, i) => q.kind === 'scale' ? (i % 6) + 1 : i % 2).join('');
 const nbri = {picked: ['love', 'money', 'career', 'balance'], other: '', more: 'yes', top: [
@@ -42,6 +42,11 @@ check('sign in with a wrong PIN fails', () => assert.equal(call({op: 'signin', t
 check('ten wrong PINs lock that name', () => {
   for (let i = 0; i < 10; i++) call({op: 'signin', teamCode: TEAM, name: 'Bee', pin: '9999'});
   assert.equal(call({op: 'signin', teamCode: TEAM, name: 'Bee', pin: '5678'}).error, 'locked');
+});
+check('wrong team codes lock that name, not the team', () => {
+  for (let i = 0; i < 10; i++) call({op: 'signin', teamCode: 'nope', name: 'Mallory', pin: '1111'});
+  assert.equal(call({op: 'signin', teamCode: TEAM, name: 'Mallory', pin: '1111'}).error, 'locked');
+  assert.match(call({op: 'signin', teamCode: TEAM, name: 'Ali', pin: '1234'}).key, /^[0-9a-f]{40}$/);
 });
 check('a bad device key is signed out', () => assert.equal(call({op: 'sync', key: 'f'.repeat(40)}).error, 'signed_out'));
 

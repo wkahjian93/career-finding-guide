@@ -3,7 +3,7 @@
    team code, their name and a PIN, and see only their own candidates. Leaders (UM, GM) see everyone.
 
    Script properties (Project Settings > Script properties):
-     TEAM_CODE      required, at least 8 characters; agents need it to create an account or sign in
+     TEAM_CODE      required, at least 6 characters; agents need it to create an account or sign in
      LEADER_CODE    required, at least 10 characters; creating an account with it makes a leader
      DAILY_LIMIT    optional, most candidate submissions accepted per day (default 200)
 */
@@ -102,15 +102,16 @@ function sha(s) {
     .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
 }
 function randomId(n) { var s = ''; while (s.length < n) s += Utilities.getUuid().replace(/-/g, ''); return s.slice(0, n); }
-function throttle(key) {
+function throttle(key, limit) {
   var cache = CacheService.getScriptCache(), n = +(cache.get('fails:' + key) || 0);
-  if (n >= 10) fail('locked');
+  if (n >= (limit || 10)) fail('locked');
   return function () { cache.put('fails:' + key, String(n + 1), 900); Utilities.sleep(600); };
 }
-function checkTeamCode(code) {
-  var miss = throttle('team'), team = prop('TEAM_CODE');
-  if (team.length >= 8 && String(code || '') === team) return;
-  miss(); fail('wrong_team_code');
+// Wrong team codes lock that name after 10 tries, and everyone only after 50, so one person cannot lock out the team.
+function checkTeamCode(code, name) {
+  var missAll = throttle('team', 50), missName = throttle('team:' + String(name || '').toLowerCase()), team = prop('TEAM_CODE');
+  if (team.length >= 6 && String(code || '') === team) return;
+  missAll(); missName(); fail('wrong_team_code');
 }
 function active(m) { return m && !m.removed; }
 function memberByName(name) {
@@ -125,7 +126,7 @@ function startSession(m) {
 function publicMember(m) { return {id: String(m.id), name: String(m.name), role: String(m.role), title: String(m.title)}; }
 
 function signup(q) {
-  checkTeamCode(q.teamCode);
+  checkTeamCode(q.teamCode, q.name);
   var name = str(q.name, 40), pin = String(q.pin || '');
   if (name.length < 2 || !/^\d{4,6}$/.test(pin)) fail('invalid_request');
   if (memberByName(name)) fail('name_taken');
@@ -142,7 +143,7 @@ function signup(q) {
 }
 
 function signin(q) {
-  checkTeamCode(q.teamCode);
+  checkTeamCode(q.teamCode, q.name);
   var name = str(q.name, 40), miss = throttle('pin:' + name.toLowerCase()), m = memberByName(name);
   if (!m || String(m.pin) !== sha(m.id + ':' + String(q.pin || ''))) { miss(); fail('wrong_pin'); }
   return startSession(m);
@@ -300,7 +301,7 @@ function removeMember(me, q) {
 /* Run once from the editor to create the Sheet tabs and approve access. */
 function setup() {
   Object.keys(TABS).forEach(tab);
-  if (prop('TEAM_CODE').length < 8) console.warn('Add TEAM_CODE (at least 8 characters) in Script properties.');
+  if (prop('TEAM_CODE').length < 6) console.warn('Add TEAM_CODE (at least 6 characters) in Script properties.');
   if (prop('LEADER_CODE').length < 10) console.warn('Add LEADER_CODE (at least 10 characters) in Script properties.');
   console.log('Ready: ' + book().getUrl());
 }
