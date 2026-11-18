@@ -70,6 +70,7 @@ check('Part 2 is added to the same record later', () => {
   const c = call({op: 'sync', key: gm.key}).candidates.find(x => x.id === 'oldform00001');
   assert.equal(c.nbri.top[0].t, 'Help my parents'); assert.equal(c.nbri.list.length, 4);
 });
+check('Part 2 keeps its time taken', () => assert.equal(typeof call({op: 'sync', key: gm.key}).candidates.find(x => x.id === 'oldform00001').nbri.seconds, 'number'));
 check('Part 2 is saved only once', () => {
   call({op: 'nbri', id: 'oldform00001', nbri: Object.assign({}, own, {more: 'no'})});
   assert.equal(call({op: 'sync', key: gm.key}).candidates.find(x => x.id === 'oldform00001').nbri.more, 'maybe');

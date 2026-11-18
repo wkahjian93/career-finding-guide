@@ -128,7 +128,7 @@ function welcome() {
 
 function topBar(label, count, total) {
   return `<div class="top">
-      <div class="row small muted"><span class="grow">${label}</span><span id="cnt">${count} / ${total}</span><button type="button" class="toc" id="toc">Checklist 清单</button></div>
+      <div class="row small muted"><span class="grow">${label}</span><span id="cnt">${Math.round(count / total * 100)}%</span><button type="button" class="toc" id="toc">Checklist 清单</button></div>
       <div class="bar"><i style="width:${count / total * 100}%"></i></div>
     </div>`;
 }
@@ -157,9 +157,12 @@ function page() {
        <p class="err" id="h${q.at}" role="alert"></p>`;
   app.innerHTML = topBar(`Part 1 · Section ${s.id} of 4 · ${s.name} ${s.zh}`, done, CFG_ITEMS.length) + `
     <div class="stack">
-      ${p.first ? `<div class="card small">${esc(s.intro)}<span class="zh">${esc(s.introZh)}</span></div>` : ''}
+      <div class="instr" role="note"><b class="instr-tag">Read first 请先阅读</b>
+        <p>${esc(s.intro)}<span class="zh">${esc(s.introZh)}</span></p>
+        ${s.kind === 'scale' ? '<p>Use each number only once in this group. Tap a chosen number again to clear it.<span class="zh">每个数字在这一组只能用一次。再按一次已选的数字可取消。</span></p>' : ''}
+      </div>
       <div class="card">
-        <p class="small muted" style="margin-bottom:12px">Part ${p.part} of ${p.parts} 第 ${p.part} / ${p.parts} 组${s.kind === 'scale' ? '<br>Use each number only once in this group. Tap a chosen number again to clear it.<br>每个数字在这一组只能用一次。再按一次已选的数字可取消。' : ''}</p>
+        <p class="small muted" style="margin-bottom:12px">Part ${p.part} of ${p.parts} 第 ${p.part} / ${p.parts} 组</p>
         ${p.items.map(q => `<div class="q" id="q${q.at}"><div class="qt">${esc(q.en)}<span class="zh">${esc(q.zh)}</span></div>${buttons(q)}</div>`).join('')}
       </div>
       ${navButtons()}
@@ -171,7 +174,7 @@ function page() {
       if (s.kind === 'scale') o.classList.toggle('taken', p.items.some(i => i.at !== q && st.answers[i.at] === v));
     });
     const count = Object.keys(st.answers).length;
-    document.getElementById('cnt').textContent = count + ' / ' + CFG_ITEMS.length;
+    document.getElementById('cnt').textContent = Math.round(count / CFG_ITEMS.length * 100) + '%';
     app.querySelector('.bar i').style.width = count / CFG_ITEMS.length * 100 + '%';
   };
   app.querySelectorAll('.opt').forEach(b => b.onclick = () => {
@@ -232,6 +235,7 @@ async function submitCfg() {
     await post({op: 'submit', id: st.id, name: st.name, contact: st.contact, age: +st.age, seconds: Math.round(spent() / 1000),
       answers: CFG_ITEMS.map((q, i) => st.answers[i]).join(''), invite: st.invite, referrer: st.referrer, website: st.website || ''});
     st.cfgSent = true; st.answers = {};   // saved on the server; no need to keep them on the phone
+    st.ms = 0; started = Date.now();      // the clock now times Part 2
     go(CHOICE);
   } catch (e) { notSent(submitCfg); }
 }
@@ -449,7 +453,7 @@ async function submitWishes() {
     return {k: k && t === nbriFactor(k)[1] ? k : '', t, cur: a.cur, ideal: a.ideal, why: a.why || '', ten: a.ten || ''};
   });
   try {
-    await post({op: 'nbri', id: st.id, nbri: {list: items().map(x => x.t), top, more: nb().more}});
+    await post({op: 'nbri', id: st.id, nbri: {list: items().map(x => x.t), top, more: nb().more, seconds: Math.round(spent() / 1000)}});
     clear();
     thanks(true);
   } catch (e) { notSent(submitWishes); }

@@ -66,7 +66,9 @@ body.pattern .card .stack, body.pattern #rows { gap: 12px; }
 .q { padding: 12px 0; border-top: 1px solid var(--rule-2); }
 .q:first-child { border-top: 0; padding-top: 0; }
 .q.missing .qt { color: var(--err); }
-.qt { font-weight: 500; }
+.qt { font-weight: 500; font-size: 19px; line-height: 1.4; }
+.qt .zh { font-size: 16px; }
+.q .opt { font-size: 16px; min-height: 48px; }
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .opts.seven { grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .opt { border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r); min-height: 44px; padding: 6px 4px; font-size: 14px; line-height: 1.2; }
@@ -179,3 +181,15 @@ a.btn.primary { color: var(--stamp-ink); }
 .own .num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--rule-2); flex: none; font-size: 14px; }
 .own input { border: 1px solid var(--rule); background: var(--sheet); border-radius: var(--r); padding: 8px 10px; min-height: 42px; min-width: 0; }
 .pick.idea:disabled { opacity: .55; }
+
+/* The instruction box: hard to miss, and it draws the eye each time a page opens. */
+.instr { position: relative; background: #fff4d6; border: 2px solid var(--stamp); border-left-width: 8px; border-radius: var(--r); padding: 14px 16px 14px; font-size: 16px; font-weight: 600; color: var(--ink); box-shadow: 0 2px 8px rgba(123, 31, 43, .18); animation: instr-in .5s ease-out, instr-glow 1.6s ease-in-out .5s 2; }
+.instr p + p { margin-top: 8px; }
+.instr .zh { font-size: 15px; font-weight: 500; color: var(--ink); }
+.instr-tag { display: inline-block; background: var(--stamp); color: var(--stamp-ink); font-size: 13px; letter-spacing: .04em; padding: 2px 10px; border-radius: 999px; margin-bottom: 8px; }
+@keyframes instr-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes instr-glow { 0%, 100% { box-shadow: 0 2px 8px rgba(123, 31, 43, .18); } 50% { box-shadow: 0 0 0 6px rgba(198, 47, 59, .28); } }
+@media (prefers-reduced-motion: reduce) { .instr { animation: none; } }
+table.abc td.sub { background: var(--tint); font-weight: 700; }
+table.abc tr.dsub td:first-child { padding-left: 14px; font-size: 12px; }
+table.abc td.top3 { background: #e4ecdc; }

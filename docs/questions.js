@@ -34,8 +34,8 @@ const CFG_SECTIONS = [
   },
   {
     id: 3, name: 'Occupations', zh: '职业', kind: 'yesno',
-    intro: 'This is about your feelings toward different occupations. Do not worry about whether you have the qualifications. Choose Like if it appeals to you. Choose Dislike if you dislike it or find it uninteresting.',
-    introZh: '这里收集你对各项职业的感受和态度，不必考虑你是否具有相关的资格。选“喜欢”表示该工作对你有吸引力，选“不喜欢”表示你不喜欢或不感兴趣。',
+    intro: 'This is about your feelings toward different occupations. Do not worry about whether you have the qualifications, and do not think about how much money it makes, the licences it needs or how famous it is. Choose Like if it appeals to you. Choose Dislike if you dislike it or find it uninteresting.',
+    introZh: '这里收集你对各项职业的感受和态度，不必考虑你是否具有相关的资格，也不要考虑赚到很多钱、需要执照、名声等等。选“喜欢”表示该工作对你有吸引力，选“不喜欢”表示你不喜欢或不感兴趣。',
     yes: 'Like', yesZh: '喜欢', no: 'Dislike', noZh: '不喜欢',
     groups: {
       R: [['Airplane mechanic', '飞机技工'], ['Auto mechanic', '汽车技工'], ['Carpenter', '木匠'], ['Bulldozer operator', '推土机司机'], ['Surveyor', '调查员或测量员'], ['Construction inspector', '工地督察员'], ['Radio operator', '无线电通讯员'], ['Petrol station worker', '加油站工人'], ['Tree surgeon', '树木医生'], ['Lorry driver', '货车司机'], ['Machinist', '机械师'], ['Engineer', '工程师']],

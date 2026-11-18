@@ -282,23 +282,31 @@ function list() {
 
 /* ---------- one candidate ---------- */
 const bullets = items => `<ul class="c">${items.map(x => `<li>${esc(T(x))}</li>`).join('')}</ul>`;
-function marks(s) {
+function marks(s, answers) {
   const types = CFG_RING.split(''), top = s.order.slice(0, 3);
-  const sum = (o, id) => types.reduce((n, t) => n + o[id][t], 0);
-  const row = id => {
-    const sec = CFG_SECTIONS[id - 1];
-    return `<tr><td>${id}. ${L(sec.name, sec.zh)}</td>${types.map(t => `<td>${s.bySection[id][t]}<small>/${s.maxBySection[id][t]}</small></td>`).join('')}<td><b>${sum(s.bySection, id)}</b><small>/${sum(s.maxBySection, id)}</small></td></tr>`;
-  };
-  const total = types.reduce((n, t) => n + s.types[t].total, 0), max = types.reduce((n, t) => n + s.types[t].max, 0);
-  return `<div class="tablewrap"><table>
-    <thead><tr><th>${L('Section', '部分')}</th>${types.map(t => `<th>${t}</th>`).join('')}<th>${L('Total', '总分')}</th></tr></thead>
-    <tbody>${[1, 2, 3, 4].map(row).join('')}
-    <tr class="total"><td>${L('Total', '总分')}</td>${types.map(t => `<td class="${top.includes(t) ? 'top3' : ''}">${s.types[t].total}<small>/${s.types[t].max}</small></td>`).join('')}<td>${total}<small>/${max}</small></td></tr>
-    <tr><td>%</td>${types.map(t => `<td>${s.types[t].pct}%</td>`).join('')}<td></td></tr>
-    <tr><td>${L('Interest (1+3)', '兴趣（1+3）')}</td>${types.map(t => `<td>${s.types[t].interest}%</td>`).join('')}<td></td></tr>
-    <tr><td>${L('Ability (2+4)', '能力（2+4）')}</td>${types.map(t => `<td>${s.types[t].ability}%</td>`).join('')}<td></td></tr>
-    </tbody></table></div>`;
+  // Section 4 has two rows, Ability then Skill, each one rating per type in RIASEC order.
+  const scale = CFG_ITEMS.map((q, i) => q.kind === 'scale' ? +answers[i] : null).filter(v => v !== null);
+  const d = [0, 1].map(r => Object.fromEntries(types.map((t, i) => [t, scale[r * 6 + i]])));
+  const abc = t => s.bySection[1][t] + s.bySection[2][t] + s.bySection[3][t];
+  const row = (label, f, cls) => `<tr class="${cls || ''}"><td>${label}</td>${types.map(t => `<td class="${cls === 'total' && top.includes(t) ? 'top3' : cls === 'sub' ? 'sub' : ''}">${f(t)}</td>`).join('')}</tr>`;
+  const sec = id => L(CFG_SECTIONS[id - 1].name, CFG_SECTIONS[id - 1].zh);
+  return `<div class="tablewrap"><table class="abc">
+    <thead><tr><th></th>${types.map(t => `<th>${t}</th>`).join('')}</tr></thead>
+    <tbody>
+    ${row('A. ' + sec(1), t => s.bySection[1][t])}
+    ${row('B. ' + sec(2), t => s.bySection[2][t])}
+    ${row('C. ' + sec(3), t => s.bySection[3][t])}
+    ${row('A+B+C', abc, 'sub')}
+    ${row('D. ' + sec(4) + ' · ' + L('Ability', '才能'), t => d[0][t])}
+    ${row('D. ' + sec(4) + ' · ' + L('Skill', '技能'), t => d[1][t])}
+    ${row(L('Total', '总分'), t => s.types[t].total, 'total')}
+    ${row('%', t => s.types[t].pct + '%')}
+    ${row(L('Interest (A+C)', '兴趣（A+C）'), t => s.types[t].interest + '%')}
+    ${row(L('Ability (B+D)', '能力（B+D）'), t => s.types[t].ability + '%')}
+    </tbody></table></div>
+    <p class="small muted">${L('Top three types are shaded in the Total row.', '总分行中标色的是最高的三个类型。')}</p>`;
 }
+const mins = sec => sec > 0 ? (sec < 60 ? sec + ' s' : Math.floor(sec / 60) + ' min ' + (sec % 60) + ' s') : '-';
 function picks(c) {
   return CFG_SECTIONS.map(sec => {
     const items = CFG_ITEMS.map((q, i) => Object.assign({v: +c.answers[i]}, q)).filter(q => q.section === sec.id);
@@ -406,7 +414,8 @@ function detail(c) {
       <div class="stack">
         <div><h1>${esc(c.name)}</h1>
         <p class="muted small">${L('Age', '年龄')} ${esc(c.age)} · <a href="https://wa.me/${esc(waNumber(c.contact))}" style="color:inherit">${esc(c.contact)}</a> · ${esc(when(c.at))}</p>
-        <p class="muted small">${source}</p></div>
+        <p class="muted small">${source}</p>
+        <p class="small">${L('Time taken', '作答时间')}: <b>${L('Part 1 (CFG)', '第一部分（CFG）')} ${mins(+c.seconds)}</b>${c.nbri ? ` · <b>${L('Part 2 (NBRI)', '第二部分（NBRI）')} ${mins(+c.nbri.seconds)}</b>` : ''}</p></div>
         <div class="row"><span class="code" style="font-size:28px">${s.code}</span>${chip(cm.band)}${statusChip(c.status)}</div>
         <table>
           <tr><td>${L('Agent match (0-28)', '顾问匹配度（0-28）')}</td><td><b>${s.match}</b></td></tr>
@@ -421,7 +430,7 @@ function detail(c) {
     <button class="btn noprint" id="back" style="align-self:flex-start">${L('Back', '返回')}</button>
     ${head}${cards.join('')}
     ${cm.flags.length ? `<div class="notice"><b>${L('Check these first', '请先留意')}</b>${bullets(cm.flags)}</div>` : ''}
-    <div class="card stack"><h2>${L('CFG marks by section', 'CFG 各部分分数')}</h2>${marks(s)}</div>
+    <div class="card stack"><h2>${L('CFG marks by section', 'CFG 各部分分数')}</h2>${marks(s, c.answers)}</div>
     <div class="card stack">
       <h2>${L('CFG comment', 'CFG 评语')}</h2>
       ${cm.summary.map(x => `<p>${esc(T(x))}</p>`).join('')}

@@ -225,7 +225,8 @@ function cleanNbri(n) {
   var list = (Array.isArray(n.list) ? n.list : []).map(function (s) { return str(s, 60); }).filter(String).slice(0, 10);
   var picked = (Array.isArray(n.picked) ? n.picked : []).filter(function (k) { return NBRI_KEYS.indexOf(k) >= 0; }).slice(0, NBRI_KEYS.length);
   if (['yes', 'maybe', 'no'].indexOf(n.more) < 0) fail('invalid_request');
-  return JSON.stringify({top: top, list: list, picked: picked, other: str(n.other, 60), more: n.more});
+  var seconds = Math.max(0, Math.min(86400, Math.round(+n.seconds || 0)));
+  return JSON.stringify({top: top, list: list, picked: picked, other: str(n.other, 60), more: n.more, seconds: seconds});
 }
 // Part 2 arrives after the CFG; it is saved once onto the candidate's record.
 function addNbri(q) {
