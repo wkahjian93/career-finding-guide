@@ -17,6 +17,7 @@
 <script src="vendor/qrcode.js"></script>
 <script>
 const API = (window.CFG_CONFIG || {}).api;
+const LOGIN = (window.CFG_CONFIG || {}).loginApi;   // REDEFINE Login: same phone + email + PIN on every REDEFINE app
 const app = document.getElementById('app');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const store = {
@@ -50,7 +51,14 @@ const ERR = {
   wrong_team_code: ['That team code is not right.', '团队代码不正确。'], wrong_pin: ['That name and PIN do not match.', '姓名和 PIN 不符。'],
   name_taken: ['That name already has an account. Sign in instead.', '这个名字已有账户，请直接登录。'], wrong_leader_code: ['That leader code is not right.', '主管代码不正确。'],
   locked: ['Too many wrong tries. Wait 15 minutes.', '错误次数太多，请等 15 分钟。'], invalid_request: ['Please check what you typed.', '请检查输入的内容。'],
-  network: ['No connection to the server. Check your internet.', '无法连接服务器，请检查网络。'], not_allowed: ['Only leaders can do that.', '只有主管可以这样做。']
+  network: ['No connection to the server. Check your internet.', '无法连接服务器，请检查网络。'], not_allowed: ['Only leaders can do that.', '只有主管可以这样做。'],
+  login_failed: ['Please sign in again.', '请重新登入。'], wrong_old: ['That old name or old PIN is not right. Ask your leader to link you.', '旧名字或旧 PIN 不对，请领导帮你连接。'],
+  name_in_use: ['Your name is already here. Choose "I used CFG Team before".', '已有你的名字，请选“我以前用过”。'], already_linked: ['That account is already linked to another login. Ask your leader.', '这个账户已被连接，请问领导。'],
+  removed: ['This account was removed. Talk to your leader.', '此账户已被移除，请联系领导。'], use_login: ['Agents join with their REDEFINE login now.', '顾问请用 REDEFINE 登入。'],
+  no_login_match: ['No login account has this phone number. Check the number.', '没有这个手机号码的登入账户。'], not_found: ['Not found. Refresh and try again.', '找不到，请刷新再试。'],
+  no_match: ['Phone, email or PIN is not right.', '资料不对，请再试一次。'], wrong: ['Wrong PIN or code.', '密码或验证码不对。'],
+  code_expired: ['This code has expired. Ask your leader for a new code.', '验证码已过期，请向领导要新的。'], pin_format: ['PIN must be 6 digits.', 'PIN 必须是 6 位数。'],
+  pin_too_simple: ['That PIN is too easy to guess. Choose another.', 'PIN 太容易猜，请换一个。'], offline: ['No connection. Check your internet.', '没有网络。']
 };
 const errText = e => T(ERR[e] || ['Something went wrong. Please try again.', '出了点问题，请再试一次。']);
 
@@ -72,8 +80,106 @@ async function open() {
   catch (e) { if (e !== 'signed_out') { app.innerHTML = `<div class="card stack gate"><p>${errText(e)}</p><button class="btn primary" id="retry">${L('Try again', '重试')}</button></div>`; document.getElementById('retry').onclick = open; } }
 }
 
-/* ---------- sign in / new account ---------- */
+/* ---------- sign in with REDEFINE Login (the old form stays behind a small leader link) ----------
+   The phone signs in with the login service, then this server finds the linked member. First time: old name +
+   old PIN links the old account, or "I am new". */
+const RL = {step: 'login', phone: '', email: '', code: '', token: ''};
+const rlNice = v => { v = String(v || '').replace(/\s+/g, ' ').trim(); return v && v === v.toUpperCase() ? v.toLowerCase().replace(/(^|[\s\-'(\/])([a-z])/g, (m, a, b) => a + b.toUpperCase()) : v; };
+async function rlPost(p, d) {
+  try { const r = await fetch(LOGIN + p, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(d || {})}); return await r.json(); }
+  catch (e) { return {ok: false, error: 'offline'}; }
+}
+function rlShell(inner) {
+  return `<div class="card stack gate"><img class="logo big" src="logo.png" alt="REDEFINE"><img class="team" src="team.jpg" alt="The REDEFINE team"><h1>CFG Team</h1>${inner}
+    <button type="button" class="lang" id="lang" style="align-self:center">${lang === 'zh' ? 'English' : '中文'}</button></div>`;
+}
+function rlWire() { document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; store.set('cfg.lang', lang); rlGate(); }; }
+function rlGate(msg) {
+  const have = store.get('rl.token') || '', nm = rlNice(store.get('rl.agent'));
+  if (RL.step === 'pin') {
+    app.innerHTML = rlShell(`<p>${L('<b>Choose your own 6-digit PIN.</b> The same PIN works on every REDEFINE app.', '<b>设定你自己的 6 位数 PIN</b>，所有 REDEFINE 应用都用这个。')}</p>
+      <div class="field"><label for="r1">${L('New PIN', '新 PIN')}</label><input id="r1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div>
+      <div class="field"><label for="r2">${L('Type it again', '再输入一次')}</label><input id="r2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div>
+      <p class="err" role="alert" id="ge">${esc(msg || '')}</p><button class="btn primary" id="rsave">${L('Save PIN', '保存')}</button>`);
+    rlWire();
+    document.getElementById('rsave').onclick = async ev => {
+      const a = document.getElementById('r1').value.trim(), b = document.getElementById('r2').value.trim();
+      if (a !== b) return rlGate(L('The two PINs are not the same.', '两次 PIN 不一样。'));
+      ev.target.disabled = true;
+      const r = await rlPost('/api/set-pin', {phone: RL.phone, email: RL.email, code: RL.code, pin: a});
+      if (r.ok && r.token) { RL.code = ''; return rlGot(r); }
+      if (r.error === 'code_expired' || r.error === 'no_match' || r.error === 'wrong') RL.step = 'login';
+      rlGate(errText(r.error));
+    };
+    return;
+  }
+  if (RL.step === 'choose') {
+    app.innerHTML = rlShell(`<p><b>${L('First time with your REDEFINE login.', '第一次用 REDEFINE 登入。')}</b></p>
+      <button class="btn primary" id="rwas">${L('I used CFG Team before', '我以前用过 CFG Team')}</button>
+      <p class="small muted">${L('Keeps all your candidates. Type your OLD name + OLD PIN once.', '保留你所有的候选人。只需输入一次旧名字和旧 PIN。')}</p>
+      <button class="btn" id="rnew">${L('I am new', '我是新来的')}</button>
+      <p class="err" role="alert" id="ge">${esc(msg || '')}</p><a href="#" id="rback" class="small">${L('← Back', '← 返回')}</a>`);
+    rlWire();
+    document.getElementById('rwas').onclick = () => { RL.step = 'old'; rlGate(); };
+    document.getElementById('rnew').onclick = ev => { ev.target.disabled = true; rlFinish({create: true}); };
+    document.getElementById('rback').onclick = e => { e.preventDefault(); RL.step = 'login'; rlGate(); };
+    return;
+  }
+  if (RL.step === 'old') {
+    app.innerHTML = rlShell(`<p><b>${L('Your OLD CFG Team sign-in', '你以前的 CFG Team 登录')}</b> ${L('(one time only)', '（只需一次）')}</p>
+      <div class="field"><label for="ron">${L('Old name', '旧名字')}</label><input id="ron" maxlength="40" autocomplete="off"></div>
+      <div class="field"><label for="rop">${L('Old PIN', '旧 PIN')}</label><input id="rop" type="password" inputmode="numeric" maxlength="6"></div>
+      <p class="err" role="alert" id="ge">${esc(msg || '')}</p><button class="btn primary" id="rlink">${L('Link my account', '连接我的账户')}</button>
+      <p class="small muted">${L('Forgot it? Ask a leader to link you (Team → Members → 🔗 Link login).', '忘记了？请主管帮你连接（团队 → 成员 → 🔗 连接登入）。')}</p>
+      <a href="#" id="rback" class="small">${L('← Back', '← 返回')}</a>`);
+    rlWire();
+    document.getElementById('rlink').onclick = ev => { ev.target.disabled = true; rlFinish({oldName: document.getElementById('ron').value.trim(), oldPin: document.getElementById('rop').value.trim()}); };
+    document.getElementById('rback').onclick = e => { e.preventDefault(); RL.step = 'choose'; rlGate(); };
+    return;
+  }
+  app.innerHTML = rlShell(`<p>${L('Sign in with your <b>REDEFINE login</b>, the same phone + email + PIN on every REDEFINE app. You stay signed in on this phone.', '用 <b>REDEFINE 登入</b>，所有应用都一样，登入后一直保持登录。')}</p>
+    ${have ? `<button class="btn primary" id="rcont">${L('Continue as', '继续：')} ${esc(nm || L('me', '我'))}</button><p class="small muted" style="text-align:center">${L('or sign in below', '或在下面登入')}</p>` : ''}
+    <div class="field"><label for="rph">${L('Phone number', '手机号码')}</label><input id="rph" type="tel" inputmode="tel" autocomplete="tel" placeholder="012-345 6789" value="${esc(RL.phone)}"></div>
+    <div class="field"><label for="rem">${L('Email', '电邮')}</label><input id="rem" type="email" autocomplete="email" autocapitalize="off" value="${esc(RL.email)}"></div>
+    <div class="field"><label for="rse">${L('PIN, or the 6-digit code from your leader', 'PIN，或领导给你的 6 位数验证码')}</label><input id="rse" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password"></div>
+    <p class="err" role="alert" id="ge">${esc(msg || '')}</p>
+    <button class="btn${have ? '' : ' primary'}" id="rgo">${L('Sign in', '登入')}</button>
+    <p class="small muted">${L('<b>Forgot your PIN?</b> Ask your leader for a new code.', '<b>忘记 PIN？</b>请向领导要新的验证码。')}</p>
+    <a href="#" id="rold" class="small">${L('Leader: sign in with team code / new UM or GM account', '主管：用团队代码登录 / 新主管账户')}</a>`);
+  rlWire();
+  const go = document.getElementById('rgo');
+  go.onclick = async () => {
+    const d = {phone: document.getElementById('rph').value.trim(), email: document.getElementById('rem').value.trim(), secret: document.getElementById('rse').value.trim()};
+    RL.phone = d.phone; RL.email = d.email;
+    if (!d.phone || !d.email || !d.secret) return rlGate(L('Enter your phone, email and PIN.', '请填写手机、电邮和 PIN。'));
+    go.disabled = true; go.textContent = L('Signing in…', '登入中…');
+    const r = await rlPost('/api/login', d);
+    if (r.ok && r.next === 'set_pin') { RL.code = d.secret; RL.step = 'pin'; return rlGate(); }
+    if (r.ok && r.token) return rlGot(r);
+    rlGate(errText(r.error) + (r.error === 'wrong' && r.left != null ? ' (' + r.left + L(' tries left)', ' 次)') : ''));
+  };
+  document.getElementById('rse').addEventListener('keydown', e => { if (e.key === 'Enter') go.onclick(); });
+  if (have) document.getElementById('rcont').onclick = ev => { ev.target.disabled = true; RL.token = have; rlFinish(); };
+  document.getElementById('rold').onclick = e => { e.preventDefault(); view.oldWay = true; gate(); };
+}
+function rlGot(r) { store.set('rl.token', r.token); store.set('rl.agent', (r.agent && r.agent.name) || ''); RL.token = r.token; rlFinish(); }
+async function rlFinish(extra) {
+  let r;
+  try { r = await (await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({op: 'rlsignin', rltoken: RL.token}, extra || {}))})).json(); }
+  catch (e) { r = {error: 'network'}; }
+  if (r.error === 'not_linked_yet') { RL.step = 'choose'; return rlGate(); }
+  if (r.error) {
+    if (r.error === 'login_failed') { store.set('rl.token', null); store.set('rl.agent', null); RL.step = 'login'; }
+    return rlGate(errText(r.error));
+  }
+  RL.step = 'login'; RL.token = '';
+  key = r.key; store.set('cfg.key', key); me = r.me; view.tab = 'home';
+  await open();
+}
+
+/* ---------- sign in / new account (the old way: leaders, and agents not yet on REDEFINE Login) ---------- */
 function gate(msg) {
+  if (LOGIN && API && !view.oldWay) return rlGate(msg);
   const isNew = view.gate === 'new';
   app.innerHTML = `<form class="card stack gate" id="f" novalidate>
     <img class="logo big" src="logo.png" alt="REDEFINE"><img class="team" src="team.jpg" alt="The REDEFINE team"><h1>CFG Team</h1>
@@ -89,12 +195,14 @@ function gate(msg) {
       <div class="field"><label for="gtl">${L('Title', '职位')}</label><select id="gtl"><option>UM</option><option>GM</option></select></div></div>` : ''}
     <p class="err" role="alert" id="ge">${esc(msg || '')}</p>
     <button class="btn primary">${isNew ? L('Create account', '建立账户') : L('Sign in', '登录')}</button>
+    ${LOGIN ? `<a href="#" id="gback" class="small">${L('← Agents: sign in with REDEFINE login', '← 顾问：用 REDEFINE 登入')}</a>` : ''}
     <button type="button" class="lang" id="lang" style="align-self:center">${lang === 'zh' ? 'English' : '中文'}</button>`
     : `<p class="notice">${L('The server is not connected yet.', '服务器尚未连接。')}</p>`}
   </form>`;
   if (!API) return;
   app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { view.gate = b.dataset.g; gate(); });
   document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; store.set('cfg.lang', lang); gate(); };
+  const gb = document.getElementById('gback'); if (gb) gb.onclick = e => { e.preventDefault(); view.oldWay = false; gate(); };
   const gl = document.getElementById('gl');
   if (gl) gl.onchange = () => { document.getElementById('lead').hidden = !gl.checked; };
   document.getElementById('f').onsubmit = async ev => {
@@ -144,6 +252,7 @@ function bind() {
   on('signout', async () => {
     if (!confirm(L('Sign out on this phone?', '确定在这部手机登出？'))) return;
     try { await post({op: 'signout'}); } catch (e) {}
+    if (LOGIN) { const rt = store.get('rl.token'); if (rt) rlPost('/api/logout', {token: rt}); store.set('rl.token', null); store.set('rl.agent', null); }
     key = ''; store.set('cfg.key', null); me = null; view = Object.assign(view, {tab: 'home', id: null, invite: null}); gate();
   });
   if (bind.extra) { bind.extra(); bind.extra = null; }
@@ -452,10 +561,17 @@ function team() {
     return {m, sent: inv.length, answered: cs.length, in: cs.filter(c => c.status.key === 'in').length, out: cs.filter(c => c.status.key === 'out').length};
   });
   const un = data.candidates.filter(c => !c.agent).length;
-  bind.extra = () => app.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+  bind.extra = () => { app.querySelectorAll('[data-rl]').forEach(b => b.onclick = async () => {
+    const ph = prompt(L(`Link ${b.dataset.name} to their REDEFINE login. Type their phone number:`, `把 ${b.dataset.name} 连接到 REDEFINE 登入。请输入对方手机号码：`), '');
+    if (!ph) return;
+    b.disabled = true;
+    try { const r = await post({op: 'centrallink', id: b.dataset.rl, phone: ph}); alert(L(`Linked to ${r.name}. Next time they sign in with phone + email + PIN.`, `已连接 ${r.name}。下次用手机 + 电邮 + PIN 登入。`)); await sync(); render(); }
+    catch (e) { b.disabled = false; alert(errText(e)); }
+  });
+  app.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
     if (!confirm(L(`Remove ${b.dataset.name}? They are signed out and cannot sign in again. Their candidates stay.`, `移除 ${b.dataset.name}？对方会被登出且无法再登录，候选人资料会保留。`))) return;
     try { await post({op: 'removeMember', id: b.dataset.rm}); await sync(); render(); } catch (e) { alert(errText(e)); }
-  });
+  }); };
   return `<div class="stack">
     <div class="card stack"><div class="row"><h1 class="grow">${L('Team', '团队')}</h1><button class="btn" id="refresh">${L('Refresh', '刷新')}</button></div>
       <div class="tablewrap"><table>
@@ -464,8 +580,8 @@ function team() {
         <tr><td>${L('Unassigned', '未分配')}</td><td>-</td><td>${un}</td><td></td><td></td></tr></tbody></table></div>
     </div>
     <div class="card stack"><h2>${L('Members', '成员')} (${data.members.length})</h2>
-      <p class="small muted">${L('Agents join with the team code. Remove someone who has left the team.', '顾问用团队代码加入。成员离开时可将其移除。')}</p>
-      ${data.members.map(m => `<div class="row member"><span class="grow">${esc(m.name)} <small class="muted">${esc(m.title)}</small></span>${m.id === me.id ? `<span class="small muted">${L('You', '你')}</span>` : `<button class="btn" data-rm="${esc(m.id)}" data-name="${esc(m.name)}">${L('Remove', '移除')}</button>`}</div>`).join('')}
+      <p class="small muted">${LOGIN ? L('Agents join with their REDEFINE login. 🔗 Link login connects an existing member once, by phone. Remove someone who has left the team.', '顾问用 REDEFINE 登入加入。🔗 连接登入：用手机号码把现有成员连接一次。成员离开时可将其移除。') : L('Agents join with the team code. Remove someone who has left the team.', '顾问用团队代码加入。成员离开时可将其移除。')}</p>
+      ${data.members.map(m => `<div class="row member"><span class="grow">${esc(m.name)} <small class="muted">${esc(m.title)}</small>${LOGIN && m.linked ? ' <small class="muted">✅ login</small>' : ''}</span>${LOGIN && !m.linked ? `<button class="btn" data-rl="${esc(m.id)}" data-name="${esc(m.name)}">🔗 ${L('Link login', '连接登入')}</button>` : ''}${m.id === me.id ? `<span class="small muted">${L('You', '你')}</span>` : `<button class="btn" data-rm="${esc(m.id)}" data-name="${esc(m.name)}">${L('Remove', '移除')}</button>`}</div>`).join('')}
     </div>
   </div>`;
 }

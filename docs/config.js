@@ -1,1 +1,1 @@
-window.CFG_CONFIG = {api: 'https://script.google.com/macros/s/AKfycbwgmKkeaSSkJH3mbFaHzsFAejzPbgbixuoodbQdMzs4z6hK--gvefyzOTivDTqaQ5PW/exec'};
+window.CFG_CONFIG = {loginApi: 'https://redefine-login.dwz-rooms-server.workers.dev', api: 'https://script.google.com/macros/s/AKfycbwgmKkeaSSkJH3mbFaHzsFAejzPbgbixuoodbQdMzs4z6hK--gvefyzOTivDTqaQ5PW/exec'};

@@ -2,7 +2,7 @@
    so the real server code can be tested locally. Nothing here is published. */
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
 
-function load(props = {}) {
+function load(props = {}, opts = {}) {
   const books = {};
   const toCell = v => typeof v === 'string' && v[0] === "'" ? v.slice(1) : v;
   function makeSheet(book, name) {
@@ -50,6 +50,7 @@ function load(props = {}) {
       getUuid: () => crypto.randomUUID(), sleep() {},
       formatDate: d => new Date(d.getTime() + 8 * 3600e3).toISOString().slice(0, 10)
     },
+    UrlFetchApp: {fetch: opts.fetch || (() => { throw new Error('no internet in tests'); })},   // REDEFINE Login stand-in when a test gives one
     SpreadsheetApp: {create: makeBook, openById: id => { if (!books[id]) throw new Error('no book'); return books[id]; }}
   };
   vm.createContext(ctx);

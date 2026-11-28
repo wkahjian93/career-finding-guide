@@ -7,13 +7,16 @@
      TEAM_CODE      required, at least 6 characters; agents need it to create an account or sign in
      LEADER_CODE    required, at least 10 characters; creating an account with it makes a leader
      DAILY_LIMIT    optional, most candidate submissions accepted per day (default 200)
+     LOGIN_API      REDEFINE Login address: agents sign in with phone + email + PIN (the same on every REDEFINE app)
+     LOGIN_KEY      REDEFINE Login read-only key: terminated agents are removed within about 10 minutes
+   With LOGIN_API set, only leaders (with LEADER_CODE) can still create an account the old way.
 */
 var ANSWER_PATTERN = /^[01]{178}[1-7]{12}$/;
 var NBRI_KEYS = ['love', 'money', 'career', 'boss', 'balance', 'growth', 'impact', 'recognition', 'flexible', 'team', 'security', 'other'];
 var TABS = {
   candidates: ['id', 'submitted_at', 'name', 'contact', 'age', 'seconds', 'answers', 'invite', 'agent', 'referrer', 'nbri', 'assess', 'share'],
   invites: ['id', 'created', 'agent', 'name', 'phone', 'friend', 'status', 'candidate'],
-  members: ['id', 'name', 'pin', 'role', 'title', 'created', 'removed'],
+  members: ['id', 'name', 'pin', 'role', 'title', 'created', 'removed', 'central', 'centralOff'],
   sessions: ['key', 'member', 'created']
 };
 
@@ -36,7 +39,11 @@ function doPost(e) {
 }
 
 function handle(q) {
+  // REDEFINE Login: at most every 10 minutes, the first request reads the login's agent list and removes
+  // terminated members. If the list cannot be read, nothing changes and the request goes on.
+  try { if (loginDue()) { var ll = centralList(); if (ll) locked(function () { loginSync(ll); }); } } catch (e) {}
   switch (q.op) {
+    case 'rlsignin': return rlSignIn(q);
     case 'invite': return inviteInfo(q);
     case 'submit': return locked(function () { return submit(q); });
     case 'nbri': return locked(function () { return addNbri(q); });
@@ -54,6 +61,7 @@ function handle(q) {
     case 'delete': return locked(function () { return deleteCandidate(me, q); });
     case 'assign': return locked(function () { return assign(me, q); });
     case 'removeMember': return locked(function () { return removeMember(me, q); });
+    case 'centrallink': return centralLink(me, q);
     case 'signout': return locked(function () { return signout(q); });
   }
   fail('invalid_request');
@@ -125,9 +133,10 @@ function startSession(m) {
   add('sessions', {key: sha(key), member: m.id, created: new Date().toISOString()});
   return {key: key, me: publicMember(m)};
 }
-function publicMember(m) { return {id: String(m.id), name: String(m.name), role: String(m.role), title: String(m.title)}; }
+function publicMember(m) { return {id: String(m.id), name: String(m.name), role: String(m.role), title: String(m.title), linked: !!m.central}; }
 
 function signup(q) {
+  if (prop('LOGIN_API') && !q.leaderCode) fail('use_login');   // agents join with their REDEFINE login now
   checkTeamCode(q.teamCode, q.name);
   var name = str(q.name, 40), pin = String(q.pin || '');
   if (name.length < 2 || !/^\d{4,6}$/.test(pin)) fail('invalid_request');
@@ -162,6 +171,97 @@ function signout(q) {
   var h = sha(String(q.key)), s = rows('sessions').filter(function (r) { return r.key === h; })[0];
   if (s) tab('sessions').deleteRow(s._row);
   return {ok: true};
+}
+
+/* ---------- REDEFINE Login: the same phone + email + PIN on every REDEFINE app ----------
+   The phone signs in with the login service and sends its token (op 'rlsignin'); this server asks the login
+   service who it is and finds the linked member. First time: old name + old PIN links the old account (all
+   candidates stay), a leader can link a member by phone, or "I am new" makes a linked agent account. */
+function titleName(v) {
+  v = str(v, 40).replace(/\s+/g, ' ');
+  if (v !== v.toUpperCase()) return v;   // already typed with care: keep it
+  return v.toLowerCase().replace(/(^|[\s\-'(\/])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); });
+}
+function centralCheck(token) {   // {id, name, phone} for an active agent, else null
+  var base = prop('LOGIN_API'); if (!base || !token) return null;
+  try {
+    var r = UrlFetchApp.fetch(base + '/api/check', {method: 'post', contentType: 'application/json', payload: JSON.stringify({token: token}), muteHttpExceptions: true});
+    if (r.getResponseCode() !== 200) return null;
+    var j = JSON.parse(r.getContentText() || '{}'); return j && j.ok && j.agent ? j.agent : null;
+  } catch (e) { return null; }
+}
+function centralList() {   // [{id, name, phone, status}], or null when not set up or unreachable
+  var base = prop('LOGIN_API'), k = prop('LOGIN_KEY'); if (!base || !k) return null;
+  try {
+    var r = UrlFetchApp.fetch(base + '/svc/agents', {headers: {'x-service-key': k}, muteHttpExceptions: true});
+    if (r.getResponseCode() !== 200) { console.warn('REDEFINE Login list: HTTP ' + r.getResponseCode()); return null; }
+    var j = JSON.parse(r.getContentText() || '{}'); return j && j.ok && j.agents ? j.agents : null;
+  } catch (e) { console.warn('REDEFINE Login list failed'); return null; }
+}
+function centralFindPhone(phone) {   // the active login account with this phone number, or null
+  var d = String(phone || '').replace(/\D/g, ''); if (d.charAt(0) === '0') d = '60' + d.slice(1);
+  if (!/^60\d{8,10}$/.test(d)) return null;
+  return (centralList() || []).filter(function (a) { return a.phone === d && a.status === 'active'; })[0] || null;
+}
+function loginDue() {   // true at most once every 10 minutes, and only when REDEFINE Login is set up
+  if (!prop('LOGIN_API') || !prop('LOGIN_KEY')) return false;
+  var c = CacheService.getScriptCache(); if (c.get('rl_due')) return false;
+  c.put('rl_due', '1', 600); return true;
+}
+function rlSignIn(q) {
+  var ag = centralCheck(str(q.rltoken, 200));   // outside the lock: it waits for the login service
+  if (!ag || !ag.id) fail('login_failed');
+  var aid = String(ag.id);
+  return locked(function () {
+    var all = rows('members'), m = all.filter(function (x) { return active(x) && String(x.central || '') === aid; })[0];
+    if (m) return startSession(m);
+    if (all.some(function (x) { return !active(x) && String(x.central || '') === aid; })) fail('removed');   // never a fresh account for a removed person
+    if (q.oldName) {
+      var name = str(q.oldName, 40), miss = throttle('pin:' + name.toLowerCase()), o = memberByName(name);
+      if (!o || !o.pin || String(o.pin) !== sha(o.id + ':' + String(q.oldPin || ''))) { miss(); fail('wrong_old'); }
+      if (o.central) fail('already_linked');
+      o.central = aid; o.centralOff = ''; put('members', o);
+      return Object.assign(startSession(o), {linked: true});
+    }
+    if (!q.create) fail('not_linked_yet');
+    var nm = titleName(ag.name);
+    if (memberByName(nm)) fail('name_in_use');   // probably their old account
+    var n = {id: randomId(12), name: nm, pin: '', role: 'agent', title: 'Agent', created: new Date().toISOString(), removed: '', central: aid, centralOff: ''};
+    add('members', n);
+    return Object.assign(startSession(n), {created: true});
+  });
+}
+// A leader links an existing member to a login account, once, by the agent's phone number.
+function centralLink(me, q) {
+  leaderOnly(me);   // checked before anything is looked up
+  var found = centralFindPhone(str(q.phone, 30));   // outside the lock: it waits for the login service
+  return locked(function () {
+    var m = find('members', q.id);
+    if (!active(m)) fail('not_found');
+    if (!found) fail('no_login_match');
+    if (m.central) fail('already_linked');
+    if (rows('members').some(function (x) { return String(x.central || '') === String(found.id); })) fail('already_linked');
+    m.central = String(found.id); m.centralOff = ''; put('members', m);
+    return {ok: true, linked: true, name: String(found.name)};
+  });
+}
+/* A member whose login was terminated or deleted is removed like the leader's Remove (signed out everywhere);
+   a login restored brings back only members this removed, never one a leader removed by hand.
+   Safety: an empty list, or a list with none of the linked logins, changes nothing. */
+function loginSync(list) {
+  if (!list || !list.length) return {changed: 0, skipped: 'empty'};
+  var byId = {}; list.forEach(function (x) { byId[String(x.id)] = x; });
+  var linked = rows('members').filter(function (x) { return x.central; });
+  if (!linked.length) return {changed: 0};
+  if (linked.length >= 2 && !linked.some(function (x) { return byId[String(x.central)]; })) return {changed: 0, skipped: 'no_match'};
+  var off = [], back = 0, now = new Date().toISOString();
+  linked.forEach(function (m) {
+    var l = byId[String(m.central)], on = !!l && l.status === 'active';
+    if (!on && active(m)) { m.removed = now; m.centralOff = '1'; put('members', m); off.push(String(m.id)); }
+    else if (on && !active(m) && String(m.centralOff) === '1') { m.removed = ''; m.centralOff = ''; put('members', m); back++; }
+  });
+  if (off.length) rows('sessions').filter(function (x) { return off.indexOf(String(x.member)) >= 0; }).reverse().forEach(function (x) { tab('sessions').deleteRow(x._row); });
+  return {changed: off.length + back, removed: off.length, restored: back};
 }
 
 /* ---------- what each person can see ---------- */

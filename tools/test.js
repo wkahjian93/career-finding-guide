@@ -150,4 +150,85 @@ check('NBRI summary ranks the biggest gap', () => {
 });
 check('CFG scoring still works', () => assert.match(S.cfgScore(answers, CFG_ITEMS).code, /^[RIASEC]{3}$/));
 
+/* ---------- REDEFINE Login (phone + email + PIN), on its own fresh server ---------- */
+{
+  const AG = {'tok-ali': {id: 'L1', name: 'ALI', phone: '60121110001'}, 'tok-new': {id: 'L2', name: 'NUR AINA BINTI ALI', phone: '60121110002'},
+    'tok-bee': {id: 'L3', name: 'BEE', phone: '60121110003'}, 'tok-gm': {id: 'L4', name: 'WONG KAH JIAN', phone: '60194440000'}};
+  let listCalls = 0;
+  const LIST = () => Object.values(AG).map(a => Object.assign({status: a.off ? 'archived' : 'active'}, a));
+  const reply = (code, obj) => ({getResponseCode: () => code, getContentText: () => JSON.stringify(obj)});
+  const fetch = (url, o) => {
+    if (url === 'https://login.test/api/check') { const a = AG[JSON.parse(o.payload).token]; return a && !a.off ? reply(200, {ok: true, agent: a}) : reply(401, {ok: false}); }
+    if (url === 'https://login.test/svc/agents') { listCalls++; return o.headers['x-service-key'] === 'k'.repeat(64) ? reply(200, {ok: true, agents: LIST()}) : reply(403, {ok: false}); }
+    throw new Error('unexpected ' + url);
+  };
+  const g = load({TEAM_CODE: TEAM, LEADER_CODE: LEADER}, {fetch});
+  const c = g.call;
+  const ali2 = c({op: 'signup', teamCode: TEAM, name: 'Ali', pin: '1234'});
+  c({op: 'signup', teamCode: TEAM, name: 'Bee', pin: '5678'});
+  const gm2 = c({op: 'signup', teamCode: TEAM, name: 'Kah Jian', pin: '9999', leaderCode: LEADER, title: 'GM'});
+  g.props.LOGIN_API = 'https://login.test'; g.props.LOGIN_KEY = 'k'.repeat(64);
+  const due = () => { delete g.cache.rl_due; };
+
+  check('login: unknown token refused; first time asks old account or new', () => {
+    assert.equal(c({op: 'rlsignin', rltoken: 'nope'}).error, 'login_failed');
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-ali'}).error, 'not_linked_yet');
+  });
+  let a1;
+  check('login: old name + old PIN links the old account, then signs straight in', () => {
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-ali', oldName: 'Ali', oldPin: '0000'}).error, 'wrong_old');
+    a1 = c({op: 'rlsignin', rltoken: 'tok-ali', oldName: ' ali ', oldPin: '1234'});
+    assert.ok(a1.linked && a1.me.id === ali2.me.id && /^[0-9a-f]{40}$/.test(a1.key));
+    assert.equal(c({op: 'sync', key: a1.key}).me.name, 'Ali');
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-ali'}).me.id, ali2.me.id);
+  });
+  check('login: an account linked to another login cannot be taken; no second member with an existing name', () => {
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-new', oldName: 'Ali', oldPin: '1234'}).error, 'already_linked');
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-bee', create: true}).error, 'name_in_use');
+  });
+  let n1;
+  check('login: "I am new" makes one linked agent (name tidied), never a duplicate', () => {
+    n1 = c({op: 'rlsignin', rltoken: 'tok-new', create: true});
+    assert.ok(n1.created && n1.me.name === 'Nur Aina Binti Ali' && n1.me.role === 'agent');
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-new', create: true}).created, undefined);
+  });
+  check('login: agents can no longer join with the team code, leaders still can with the leader code', () => {
+    assert.equal(c({op: 'signup', teamCode: TEAM, name: 'Brand New', pin: '1234'}).error, 'use_login');
+    assert.equal(c({op: 'signup', teamCode: TEAM, name: 'New UM', pin: '4321', leaderCode: LEADER, title: 'UM'}).me.role, 'leader');
+    assert.ok(c({op: 'signin', teamCode: TEAM, name: 'Bee', pin: '5678'}).key, 'old sign-in still works for existing members');
+  });
+  check('login: a leader links a member once by phone; agents cannot', () => {
+    const bee = c({op: 'sync', key: gm2.key}).members.find(m => m.name === 'Bee');
+    assert.equal(c({op: 'centrallink', key: a1.key, id: bee.id, phone: '012-1110003'}).error, 'not_allowed');
+    assert.equal(c({op: 'centrallink', key: gm2.key, id: bee.id, phone: '019-9999999'}).error, 'no_login_match');
+    assert.equal(c({op: 'centrallink', key: gm2.key, id: bee.id, phone: '012-111 0003'}).name, 'BEE');
+    assert.equal(c({op: 'sync', key: gm2.key}).members.find(m => m.id === bee.id).linked, true);
+    assert.equal(c({op: 'centrallink', key: gm2.key, id: bee.id, phone: '012-1110003'}).error, 'already_linked');
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-bee'}).me.name, 'Bee');
+  });
+  check('login: a stranger asking to link costs nothing (refused before any lookup)', () => {
+    const before = listCalls;
+    assert.equal(c({op: 'centrallink', key: 'f'.repeat(40), id: 'x', phone: '0121110003'}).error, 'signed_out');
+    assert.equal(listCalls, before);
+  });
+  check('login: terminated -> removed at the next check (signed out, not on the team, cannot make a new account); restored -> back', () => {
+    AG['tok-ali'].off = true; due();
+    assert.equal(c({op: 'sync', key: a1.key}).error, 'signed_out');
+    assert.ok(!c({op: 'sync', key: gm2.key}).members.some(m => m.name === 'Ali'));
+    AG['tok-ali'].off = false; due();
+    c({op: 'sync', key: gm2.key});
+    assert.ok(c({op: 'sync', key: gm2.key}).members.some(m => m.name === 'Ali'));
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-ali'}).me.name, 'Ali');
+  });
+  check('login: someone removed by hand is never brought back, and cannot sign up again as new', () => {
+    c({op: 'removeMember', key: gm2.key, id: n1.me.id}); due(); c({op: 'sync', key: gm2.key});
+    assert.ok(!c({op: 'sync', key: gm2.key}).members.some(m => m.id === n1.me.id));
+    assert.equal(c({op: 'rlsignin', rltoken: 'tok-new', create: true}).error, 'removed');
+  });
+  check('login: the agent list is read at most once per 10 minutes', () => {
+    const before = listCalls; c({op: 'sync', key: gm2.key}); c({op: 'sync', key: gm2.key});
+    assert.equal(listCalls, before);
+  });
+}
+
 console.log(passed + ' checks passed');
