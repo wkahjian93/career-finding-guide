@@ -8,11 +8,12 @@
 <meta name="theme-color" content="#23395b">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body class="pattern">
 <main class="wrap" id="app"></main>
 <script src="config.js"></script>
+<script src="motion.js?v=2"></script>
 <script src="questions.js"></script>
 <script src="nbri.js"></script>
 <script>
@@ -67,7 +68,10 @@ let started = Date.now();
 function spent() { return st.ms + (Date.now() - started); }
 function keep() { st.ms = spent(); started = Date.now(); save(); }
 // ret: opened from a checklist, so Next returns there.
-function go(page, ret) { st.page = page; st.ret = !!ret; keep(); render(); scrollTo(0, 0); }
+function go(page, ret) {
+  const from = st.page; st.page = page; st.ret = !!ret; keep();
+  window.motion(ret || page > from ? 'push' : page < from ? 'back' : '', () => { render(); scrollTo(0, 0); });   // slides like iPhone (motion.js)
+}
 const reviewPage = () => st.cfgSent ? W_REVIEW : CFG_REVIEW;
 const nextPage = () => st.ret ? reviewPage() : st.page + 1;
 

@@ -9,11 +9,12 @@
 <meta name="apple-mobile-web-app-title" content="Career Guide">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body class="pattern">
 <main class="wrap wide" id="app"></main>
 <script src="config.js"></script>
+<script src="motion.js?v=2"></script>
 <script src="questions.js"></script>
 <script src="scoring.js"></script>
 <script src="nbri.js"></script>
@@ -244,14 +245,14 @@ function render() {
 }
 function on(id, f) { const e = document.getElementById(id); if (e) e.onclick = f; }
 function bind() {
-  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { view.tab = b.dataset.tab; view.id = view.invite = null; render(); scrollTo(0, 0); });
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { const deep = view.id || view.invite; window.motion(deep ? 'back' : view.tab === b.dataset.tab ? '' : 'fade', () => { view.tab = b.dataset.tab; view.id = view.invite = null; render(); scrollTo(0, 0); }); });
   on('lang', () => { lang = lang === 'zh' ? 'en' : 'zh'; store.set('cfg.lang', lang); render(); });
-  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { view.id = b.dataset.id; view.invite = null; render(); scrollTo(0, 0); });
-  app.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => { view.invite = b.dataset.inv; view.id = null; render(); scrollTo(0, 0); });
+  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => window.motion('push', () => { view.id = b.dataset.id; view.invite = null; render(); scrollTo(0, 0); }));
+  app.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => window.motion('push', () => { view.invite = b.dataset.inv; view.id = null; render(); scrollTo(0, 0); }));
   app.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { view.scope = b.dataset.scope; render(); });
-  on('back', () => { view.id = view.invite = null; if (view.tab === 'new') view.tab = 'home'; render(); });
+  on('back', () => window.motion('back', () => { view.id = view.invite = null; if (view.tab === 'new') view.tab = 'home'; render(); }));
   on('refresh', async () => { const b = document.getElementById('refresh'); b.disabled = true; b.textContent = L('Refreshing…', '刷新中…'); try { await sync(); } catch (e) {} render(); });
-  on('newInv', () => { view.tab = 'new'; view.id = view.invite = null; render(); scrollTo(0, 0); });
+  on('newInv', () => window.motion('push', () => { view.tab = 'new'; view.id = view.invite = null; render(); scrollTo(0, 0); }));
   on('signout', async () => {
     if (!confirm(L('Sign out on this phone?', '确定在这部手机登出？'))) return;
     try { await post({op: 'signout'}); } catch (e) {}

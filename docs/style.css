@@ -193,3 +193,70 @@ a.btn.primary { color: var(--stamp-ink); }
 table.abc td.sub { background: var(--tint); font-weight: 700; }
 table.abc tr.dsub td:first-child { padding-left: 14px; font-size: 12px; }
 table.abc td.top3 { background: #e4ecdc; }
+
+/* ===== iPhone feel: depth + motion =====
+   A motion and depth layer only: the classic paper theme, colours, fonts and layout stay as above.
+   One easing family like iOS: --ease (quick out, soft landing) and --spring (tiny overshoot).
+   Depth = layered warm shadows + a thin top highlight. Glass (backdrop-filter) only on the sticky progress bar.
+   Everything is inside @media screen, so printed / saved-PDF results stay flat exactly as before.
+   JS part: motion.js (page slides with View Transitions, the sliding tab pill, iPhone press support). */
+:root { --ease: cubic-bezier(.32,.72,0,1); --spring: cubic-bezier(.34,1.36,.64,1);
+  --sh1: 0 1px 1px rgba(59,47,36,.06), 0 2px 6px rgba(59,47,36,.08), 0 10px 24px -8px rgba(59,47,36,.20);
+  --hi: inset 0 1px 0 rgba(255,255,255,.75); }
+@media screen {
+  /* surfaces float: keep the double rule, add a contact shadow and a soft far one */
+  .card { box-shadow: inset 0 0 0 3px var(--sheet), inset 0 0 0 4px var(--rule-2), 0 1px 1px rgba(59,47,36,.08), 0 3px 8px rgba(59,47,36,.10), 0 14px 30px -12px rgba(59,47,36,.32); }
+  .person { box-shadow: var(--hi), var(--sh1); }
+  .stat { box-shadow: var(--hi), 0 1px 2px rgba(59,47,36,.08); }
+  .field input, .own input, textarea, select { box-shadow: inset 0 1px 2px rgba(59,47,36,.08); }
+  /* the candidate's sticky progress bar: paper glass */
+  .top { background: color-mix(in srgb, var(--sheet) 82%, transparent); -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px);
+    box-shadow: var(--hi), 0 1px 1px rgba(59,47,36,.08), 0 8px 20px -8px rgba(59,47,36,.32); }
+  .bar i { transition: width .45s var(--ease); }
+
+  /* buttons: a light top edge so they look pressable; the stamp-red main button is raised and glossy */
+  .btn, .opt, .pick, .mv, .toc, .lang { box-shadow: var(--hi), 0 1px 2px rgba(59,47,36,.12); }
+  .btn.primary { background-image: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -2px 4px rgba(0,0,0,.12), 0 2px 4px rgba(123,31,43,.25), 0 8px 18px -8px rgba(123,31,43,.55); }
+  .btn:disabled, .pick.idea:disabled { box-shadow: none; }
+  .opt[aria-pressed="true"], .pick[aria-pressed="true"] { box-shadow: inset 0 1px 3px rgba(0,0,0,.28), 0 1px 0 rgba(255,255,255,.6); }
+
+  /* tab rows and the two-way switches: a pill slides behind the chosen one (motion.js) */
+  .tabs[role=tablist], .tabs.seg { position: relative; }
+  .tabs .tab { position: relative; z-index: 1; }
+  .tabs .seg-pill { position: absolute; left: 0; top: 0; z-index: 0; border-radius: var(--r); background: var(--tint); pointer-events: none;
+    transition: transform .42s var(--ease), width .42s var(--ease), height .42s var(--ease); }
+  .tabs.seg .seg-pill { background: var(--sheet); box-shadow: 0 2px 6px rgba(59,47,36,.16), 0 1px 1px rgba(59,47,36,.08), var(--hi); }
+  .tabs.pilled .tab[aria-selected="true"] { background: none; }
+  .seg { box-shadow: inset 0 1px 2px rgba(59,47,36,.10); }
+
+  /* press feedback: everything tappable sinks a little and springs back */
+  .btn, .opt, .pick, .mv, .toc, .lang, .tab, .person {
+    transition: transform .35s var(--spring), box-shadow .25s var(--ease), background-color .2s, color .2s, border-color .2s, opacity .2s; }
+  .btn:active:not(:disabled), .opt:active, .pick:active:not(:disabled), .mv:active, .toc:active, .lang:active { transform: scale(.95); transition-duration: .08s; }
+  .tab:active { transform: scale(.94); transition-duration: .08s; }
+  .person:active { transform: scale(.98); transition-duration: .1s; }
+
+  /* screen changes like iOS (View Transitions; browsers without it switch at once). The progress bar stays put;
+     the next page pushes in from the right, Back slides it away to the right, sibling tabs fade. */
+  .top { view-transition-name: topbar; }
+  #app { view-transition-name: page; }
+  ::view-transition-group(*) { animation-duration: .42s; animation-timing-function: var(--ease); }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  html[data-nav=push]::view-transition-old(page) { animation: .42s var(--ease) both vt-out-l; }
+  html[data-nav=push]::view-transition-new(page) { animation: .42s var(--ease) both vt-in-r; }
+  html[data-nav=back]::view-transition-old(page) { animation: .42s var(--ease) both vt-out-r; z-index: 2; }
+  html[data-nav=back]::view-transition-new(page) { animation: .42s var(--ease) both vt-in-l; }
+  html[data-nav=fade]::view-transition-old(page) { animation: .2s ease-out both vt-fade-out; }
+  html[data-nav=fade]::view-transition-new(page) { animation: .28s var(--ease) both vt-fade-in; }
+  @keyframes vt-in-r { from { transform: translateX(100%); box-shadow: -12px 0 30px rgba(59,47,36,.2); } to { box-shadow: -12px 0 30px rgba(59,47,36,0); } }
+  @keyframes vt-out-l { to { transform: translateX(-28%); filter: brightness(.85); } }
+  @keyframes vt-out-r { to { transform: translateX(100%); } }
+  @keyframes vt-in-l { from { transform: translateX(-28%); filter: brightness(.85); } }
+  @keyframes vt-fade-out { to { opacity: 0; } }
+  @keyframes vt-fade-in { from { opacity: 0; transform: scale(.985); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
