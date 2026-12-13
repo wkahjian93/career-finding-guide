@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Career Guide">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body class="pattern">
 <main class="wrap wide" id="app"></main>
@@ -45,9 +45,11 @@ const resultLink = t => new URL('./result.html?r=' + t, location.href).href;
 
 async function post(body) {
   let r;
-  try { r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({key}, body))}); }
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), 30000);   // a request that hangs must not hold up the rest
+  let j;
+  try { r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({key}, body)), signal: stop.signal}); j = await r.json(); }
   catch (e) { throw 'network'; }
-  const j = await r.json();
+  finally { clearTimeout(late); }
   if (j.error === 'signed_out') { key = ''; store.set('cfg.key', null); forget(); me = null; gate(L('Please sign in again.', '请重新登录。')); throw 'signed_out'; }
   if (j.error) throw j.error;
   return j;
@@ -85,6 +87,7 @@ function snapshot() { return JSON.stringify({me, members: data.members, invites:
 function keepCopy() { shown = snapshot(); store.set(COPY, shown); }
 function forget() { shown = ''; [COPY, OUTBOX].forEach(k => store.set(k, null)); }
 function take(r) {   // true when something is different from what is on screen
+  r.candidates.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);   // newest first
   const next = JSON.stringify({me: r.me, members: r.members, invites: r.invites, candidates: r.candidates});
   if (next === shown) return false;
   const old = new Map(data.candidates.map(c => [c.id, [c, JSON.stringify(plain(c))]]));
@@ -93,8 +96,16 @@ function take(r) {   // true when something is different from what is on screen
   shown = next; store.set(COPY, next);
   return true;
 }
+let fresh = '';   // the small line that says how new the list is
+function setFresh(s) { fresh = s; document.querySelectorAll('.fresh').forEach(e => { e.textContent = s; }); }
+const freshLine = () => `<p class="fresh small muted" role="status">${esc(fresh)}</p>`;
+const CLOCK = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Kuala_Lumpur', hour: 'numeric', minute: '2-digit', hour12: true});
 async function sync() {
-  const at = stamp, r = await post({op: 'sync'});
+  setFresh(L('Checking for new candidates…', '正在检查新的候选人…'));
+  const at = stamp;
+  let r;
+  try { r = await post({op: 'sync'}); } catch (e) { if (e !== 'signed_out') setFresh(L('Could not update. Tap Refresh to try again.', '无法更新，请点“刷新”重试。')); throw e; }
+  setFresh(L('Updated ', '更新于 ') + CLOCK.format(new Date()));
   if (writes || at !== stamp) { missed = true; return false; }   // a tap happened meanwhile: that answer is already old
   return take(r);
 }
@@ -113,7 +124,7 @@ function send(body, good, bad) {
   outbox(a => a.concat({n, body})); keepCopy();
   chain = chain.then(async () => {
     try { const r = await post(body); if (good) good(r); }
-    catch (e) { if (e !== 'signed_out') { if (bad) bad(e); if (me) { redraw(); toast(L('Not saved. ', '未保存。') + errText(e)); } } }
+    catch (e) { missed = true; if (e !== 'signed_out') { if (bad) bad(e); if (me) { redraw(); toast(L('Not saved. ', '未保存。') + errText(e)); } } }
     outbox(a => a.filter(x => x.n !== n)); writes--;
     if (!writes && me) { keepCopy(); if (missed) { missed = false; freshen(); } }
   });
@@ -308,6 +319,7 @@ function bind() {
   app.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { view.scope = b.dataset.scope; render(); });
   on('back', () => window.motion('back', () => { const y = view.tab === 'new' ? 0 : place; view.id = view.invite = null; if (view.tab === 'new') view.tab = 'home'; render(); scrollTo(0, y); }));
   on('refresh', async () => { const b = document.getElementById('refresh'); b.disabled = true; b.textContent = L('Refreshing…', '刷新中…'); try { await sync(); toast(L('Up to date', '已是最新')); } catch (e) { if (e === 'signed_out') return; toast(errText(e)); } redraw(); });
+  on('seeAll', () => window.motion('fade', () => { view.tab = 'list'; view.q = ''; view.agent = 'all'; render(); scrollTo(0, 0); }));
   on('newInv', () => window.motion('push', () => { view.tab = 'new'; view.id = view.invite = null; render(); scrollTo(0, 0); }));
   on('signout', async () => {
     if (!confirm(L('Sign out on this phone?', '确定在这部手机登出？'))) return;
@@ -344,7 +356,10 @@ function home() {
       </div>
       <button class="btn primary" id="newInv">+ ${L('Invite a candidate', '邀请候选人')}</button>
     </div>
-    ${n.pending ? `<div class="card stack"><h2>${L('Assess these candidates', '请评估这些候选人')}</h2>
+    <div class="card stack"><div class="row"><h2 class="grow">${L('Latest candidates', '最新候选人')}</h2><button class="btn" id="seeAll">${L('See all', '查看全部')} (${data.candidates.length})</button></div>
+      ${freshLine()}
+      ${data.candidates.length ? data.candidates.slice(0, 8).map(personRow).join('') : `<p class="muted small">${L('No candidates yet.', '还没有候选人。')}</p>`}</div>
+    ${n.pending ? `<div class="card stack"><h2>${L('Assess these candidates', '请评估这些候选人')} (${n.pending})</h2>
       <p class="small muted">${L('Answer the three agent questions for each.', '为每位候选人回答三个问题。')}</p>
       ${n.cands.filter(c => c.status.key === 'pending').slice(0, 5).map(personRow).join('')}</div>` : ''}
     <div class="card stack"><h2>${L('Waiting for answers', '等待作答')} (${waiting.length})</h2>
@@ -428,7 +443,7 @@ function personRow(c) {
   const from = leader() ? (c.agent ? memberName(c.agent) : L('Unassigned', '未分配')) : '';
   return `<button class="person" data-id="${esc(c.id)}">
     <span class="grow"><span class="name">${esc(c.name)}</span><span class="muted small" style="display:block">${L('Age', '年龄')} ${esc(c.age)} · ${esc(day(c.at))}${from ? ' · ' + esc(from) : ''}</span>
-      <span class="row" style="gap:4px;margin-top:4px">${statusChip(c.status)}${!c.wish ? `<span class="chip low">${L('CFG only', '只有 CFG')}</span>` : c.wish.more === 'yes' ? `<span class="chip strong">${L('Wants to know more', '想了解更多')}</span>` : ''}</span></span>
+      <span class="row" style="gap:4px;margin-top:4px">${Date.now() - new Date(c.at) < 864e5 ? `<span class="chip new">${L('New', '新')}</span>` : ''}${statusChip(c.status)}${!c.wish ? `<span class="chip low">${L('CFG only', '只有 CFG')}</span>` : c.wish.more === 'yes' ? `<span class="chip strong">${L('Wants to know more', '想了解更多')}</span>` : ''}</span></span>
     <span style="text-align:right"><span class="code">${c.score.code}</span><br>${chip(c.comment.band)}</span>
   </button>`;
 }
@@ -450,6 +465,7 @@ function list() {
   return `<div class="stack">
     <div class="card stack">
       <div class="row"><h1 class="grow">${L('Candidates', '候选人')} (<span id="found">${found.length}</span>)</h1><button class="btn" id="refresh">${L('Refresh', '刷新')}</button></div>
+      ${freshLine()}
       <div class="field"><input id="q" type="search" placeholder="${L('Search name or phone', '搜索姓名或电话')}" aria-label="${L('Search name or phone', '搜索姓名或电话')}" value="${esc(view.q)}"></div>
       ${leader() ? `<div class="field"><select id="ag" aria-label="${L('Agent', '顾问')}"><option value="all">${L('All agents', '所有顾问')}</option><option value="none" ${view.agent === 'none' ? 'selected' : ''}>${L('Unassigned', '未分配')}</option>
         ${data.members.map(m => `<option value="${esc(m.id)}" ${view.agent === m.id ? 'selected' : ''}>${esc(m.name)} (${esc(m.title)})</option>`).join('')}</select></div>` : ''}
@@ -748,7 +764,11 @@ function team() {
   </div>`;
 }
 
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me) freshen(); });   // quiet: the page never jumps
+// quiet updates: on coming back to the app, and every minute while a list is open. The page never jumps.
+const look = () => { if (document.visibilityState === 'visible' && me && !writes) freshen(); };
+document.addEventListener('visibilitychange', look);
+window.addEventListener('pageshow', e => { if (e.persisted) look(); });
+setInterval(() => { if (!view.id && !view.invite && view.tab !== 'new') look(); }, 60000);
 open();
 </script>
 <script src="vendor/qrcode.js"></script>

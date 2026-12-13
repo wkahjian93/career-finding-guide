@@ -251,3 +251,6 @@ table.abc td.top3 { background: #e4ecdc; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+.chip.new { background: var(--stamp); color: var(--stamp-ink); }
+.fresh { min-height: 1.5em; }
