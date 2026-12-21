@@ -575,14 +575,21 @@ function shareCard(c) {
       try { const r = await post({op: 'share', id: c.id, parts: p}); c.share = r.share; stamp++; keepCopy(); if (view.id === c.id) redraw(); }
       catch (err) { e.textContent = errText(err); b.disabled = false; b.textContent = L('Create result link', '生成结果链接'); }
     });
+    on('candPdf', () => {
+      const p = (document.getElementById('shC').checked ? 'c' : '') + (document.getElementById('shN').checked ? 'n' : '');
+      if (!p) return document.getElementById('she').textContent = L('Choose at least one result.', '请至少选一项结果。');
+      document.getElementById('she').textContent = '';
+      openReport(c, p);
+    });
     on('copyRes', async () => { try { await navigator.clipboard.writeText(msg); toast(L('Copied', '已复制')); } catch (e) { toast(L('Could not copy. Hold the link to copy it.', '无法复制，请长按链接复制。')); } });
   })(bind.extra);
   return `<div class="card stack noprint">
     <h2>${L('Send results to the candidate', '发送结果给候选人')}</h2>
-    <p class="small muted">${L('They see their Holland code, the types explained, and their career wishes. They never see the fit result, your assessment or these notes.', '对方会看到霍兰德代码、类型说明和职涯心愿，不会看到匹配结果、你的评估或这些备注。')}</p>
+    <p class="small muted">${L('They see their Holland code, the types explained, and their career wishes. They never see the fit result, Qualified / Disqualified, your assessment or these notes. Send them the link or the PDF for the candidate, never the internal PDF.', '对方会看到霍兰德代码、类型说明和职涯心愿，不会看到匹配结果、合格／不合格、你的评估或这些备注。请发送链接或「候选人版 PDF」，切勿发送内部 PDF。')}</p>
     <label class="check"><input type="checkbox" id="shC" ${parts.includes('c') ? 'checked' : ''}><span>${L('CFG result', 'CFG 结果')}</span></label>
     <label class="check"><input type="checkbox" id="shN" ${parts.includes('n') ? 'checked' : ''} ${c.nbri ? '' : 'disabled'}><span>${L('Career wishes (NBRI)', '职涯心愿（NBRI）')}</span></label>
     <p class="err" id="she" role="alert"></p>
+    <button class="btn" id="candPdf">📄 ${L('PDF for the candidate', '候选人版 PDF')}</button>
     <button class="btn ${sh ? '' : 'primary'}" id="mkShare">${sh ? L('Update what they can see', '更新对方可看到的内容') : L('Create result link', '生成结果链接')}</button>
     ${sh ? `<p class="link">${esc(link)}</p>
       <a class="btn primary" href="${esc(wa(c.contact, msg))}" target="_blank" rel="noopener">${L('Send on WhatsApp', '用 WhatsApp 发送')}</a>
@@ -650,7 +657,8 @@ function detail(c) {
     </div>
     <div class="card stack"><h2>${L('Their CFG answers', 'CFG 答案')}</h2><p class="muted small">${L('Items answered Like or Yes, and Section 4 ratings.', '选“喜欢”或“是”的项目及第四部分评分。')}</p>${picks(c)}</div>
     ${shareCard(c)}${leaderCard(c)}
-    <div class="row noprint"><button class="btn" id="print">${L('Save or share PDF', '保存或分享 PDF')}</button></div>
+    <div class="card stack noprint"><button class="btn" id="print">🔒 ${L('Internal PDF (team only)', '内部 PDF（仅限团队）')}</button>
+      <p class="small muted">${L('Shows fit, Qualified / Disqualified, assessment and comments. Never send it to the candidate.', '含匹配结果、合格／不合格、评估和评语。切勿发送给候选人。')}</p></div>
   </div>`;
 }
 
@@ -658,6 +666,7 @@ function detail(c) {
 function reportBlocks(c) {
   const s = c.score, cm = c.comment, w = c.wish, ring = CFG_RING.split(''), out = [], txt = h => h.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
   const add = (k, t) => out.push({k, t}), list = items => items.forEach(x => add('li', T(x)));
+  add('h3', L('INTERNAL · for the team only · do not send to the candidate', '内部文件 · 仅限团队 · 切勿发送给候选人'));
   add('title', c.name);
   add('small', `${L('Age', '年龄')} ${c.age} · ${c.contact} · ${when(c.at)}`);
   add('small', txt(sourceLine(c)));
@@ -700,10 +709,16 @@ function reportBlocks(c) {
   });
   return out;
 }
-function openReport(c) {
+/* parts = 'c' / 'n' / 'cn': the candidate's own copy (report.js CFGReport.candidate); no parts: the internal team copy */
+function openReport(c, parts) {
+  const mine = !!parts, safe = c.name.replace(/[\\/:*?"<>|\s]+/g, '-') || 'result';
+  const title = mine ? L('PDF for the candidate', '候选人版 PDF') : L('Internal PDF', '内部 PDF');
+  const blocks = mine ? CFGReport.candidate(c.name, parts.includes('c') ? c.answers : '', parts.includes('n') ? c.nbri : null, memberName(c.agent)) : reportBlocks(c);
+  const footer = 'REDEFINE · Career Finding Guide · ' + c.name + (mine ? '' : ' · ' + L('INTERNAL, do not send', '内部文件，切勿发送'));
+  const name = (mine ? 'CFG-results-' : 'CFG-INTERNAL-') + safe + '.pdf';
   const box = document.createElement('div'), phone = matchMedia('(pointer: coarse)').matches, urls = [];
   box.className = 'sheetback noprint';
-  box.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="PDF"><div class="sheet-bar"><h2 class="grow">PDF · ${esc(c.name)}</h2><button class="btn" data-x>${L('Close', '关闭')}</button></div>
+  box.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="PDF"><div class="sheet-bar"><h2 class="grow">${esc(title)} · ${esc(c.name)}</h2><button class="btn" data-x>${L('Close', '关闭')}</button></div>
     <div class="sheet-pages"><p class="loading">${L('Making the PDF…', '正在制作 PDF…')}</p></div>
     <div class="sheet-foot"><button class="btn primary" data-save disabled>${phone ? L('Save or share PDF', '保存或分享 PDF') : L('Download PDF', '下载 PDF')}</button></div></div>`;
   const close = () => { box.remove(); document.body.style.overflow = ''; urls.forEach(u => URL.revokeObjectURL(u)); removeEventListener('keydown', esc1); };
@@ -714,10 +729,10 @@ function openReport(c) {
   const pages = box.querySelector('.sheet-pages'), save = box.querySelector('[data-save]');
   setTimeout(async () => {   // the sheet is on screen first, then the pages are drawn
     try {
-      const r = await CFGReport.build(reportBlocks(c), {logo: 'logo.png', footer: 'REDEFINE · Career Finding Guide · ' + c.name + ' · ' + L('Internal use', '内部使用')});
+      const r = await CFGReport.build(blocks, {logo: 'logo.png', footer});
       const url = b => { const u = URL.createObjectURL(b); urls.push(u); return u; };
       pages.innerHTML = r.pages.map((b, i) => `<img src="${url(b)}" alt="${L('Page', '第')} ${i + 1}">`).join('');
-      const file = new File([r.pdf], 'CFG-' + (c.name.replace(/[\\/:*?"<>|\s]+/g, '-') || 'result') + '.pdf', {type: 'application/pdf'});
+      const file = new File([r.pdf], name, {type: 'application/pdf'});
       save.disabled = false;
       save.onclick = async () => {
         if (phone && navigator.canShare && navigator.canShare({files: [file]})) {
@@ -772,6 +787,6 @@ setInterval(() => { if (!view.id && !view.invite && view.tab !== 'new') look(); 
 open();
 </script>
 <script src="vendor/qrcode.js"></script>
-<script src="report.js?v=3"></script>
+<script src="report.js?v=4"></script>
 </body>
 </html>

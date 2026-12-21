@@ -16,6 +16,7 @@
 <script src="questions.js"></script>
 <script src="scoring.js"></script>
 <script src="nbri.js"></script>
+<script src="report.js?v=4"></script>
 <script>
 const API = (window.CFG_CONFIG || {}).api;
 const app = document.getElementById('app');
@@ -75,7 +76,25 @@ async function start() {
     </div>
     ${r.answers ? cfgPart(r.answers) : ''}
     ${r.nbri ? nbriPart(r.nbri) : ''}
+    <button class="btn primary" id="pdf">${both('Save as PDF', '保存为 PDF')}</button>
   </div>`;
+  document.getElementById('pdf').onclick = () => savePdf(r);
+}
+
+// the same report.js the team app uses, with only the candidate's own copy (CFGReport.candidate)
+async function savePdf(r) {
+  const b = document.getElementById('pdf'), label = b.innerHTML;
+  b.disabled = true; b.textContent = 'Making the PDF… 正在制作 PDF…';
+  try {
+    const out = await CFGReport.build(CFGReport.candidate(r.name, r.answers, r.nbri, r.agent), {logo: 'logo.png', footer: 'REDEFINE · Career Finding Guide · ' + r.name});
+    const file = new File([out.pdf], 'CFG-results-' + (String(r.name).replace(/[\\/:*?"<>|\s]+/g, '-') || 'result') + '.pdf', {type: 'application/pdf'});
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({files: [file]})) {
+      try { await navigator.share({files: [file]}); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'), u = URL.createObjectURL(out.pdf); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+  } catch (e) { alert('The PDF could not be made. Please try again. 无法制作 PDF，请再试一次。'); }
+  finally { b.disabled = false; b.innerHTML = label; }
 }
 start();
 </script>

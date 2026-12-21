@@ -57,7 +57,7 @@
       });
       y += style[3];
     }
-    function hexagon(s, cx, cy, r) {
+    function hexagon(s, cx, cy, r, mark) {
       var ring = 'RIASEC'.split('');
       function path(f) { g.beginPath(); ring.forEach(function (t, i) { var a = (-90 + i * 60) * Math.PI / 180, k = f(t); g[i ? 'lineTo' : 'moveTo'](cx + r * k * Math.cos(a), cy + r * k * Math.sin(a)); }); g.closePath(); }
       g.lineWidth = 1.5; g.strokeStyle = RULE;
@@ -65,20 +65,20 @@
       path(function (t) { return Math.max(.03, s.types[t].pct / 100); });
       g.fillStyle = 'rgba(123,31,43,.2)'; g.fill(); g.lineWidth = 3; g.strokeStyle = STAMP; g.stroke();
       g.textAlign = 'center'; g.font = font(20, 1);
-      ring.forEach(function (t, i) { var a = (-90 + i * 60) * Math.PI / 180; g.fillStyle = 'ESC'.indexOf(t) < 0 ? SOFT : STAMP; g.fillText(t + ' ' + s.types[t].pct + '%', cx + r * 1.27 * Math.cos(a), cy + r * 1.2 * Math.sin(a) + 7); });
+      ring.forEach(function (t, i) { var a = (-90 + i * 60) * Math.PI / 180; g.fillStyle = (mark || 'ESC').indexOf(t) < 0 ? SOFT : STAMP; g.fillText(t + ' ' + s.types[t].pct + '%', cx + r * 1.27 * Math.cos(a), cy + r * 1.2 * Math.sin(a) + 7); });
       g.textAlign = 'left';
     }
     function head(b) {
       need(380);
-      var top = y; hexagon(b.score, W - M - 200, top + 190, 130);
+      var top = y; hexagon(b.score, W - M - 200, top + 190, 130, b.mark);
       y = top + 76; g.font = font(60, 1); g.fillStyle = INK; g.fillText(b.code, M, y);
       var x = M; y += 26;
-      b.chips.forEach(function (c) {
+      (b.chips || []).forEach(function (c) {
         g.font = font(20, 1); var w = g.measureText(c[0]).width + 32, tone = TONE[c[1]] || TONE.low;
         g.fillStyle = tone[0]; g.fillRect(x, y, w, 38); g.fillStyle = tone[1]; g.fillText(c[0], x + 16, y + 26); x += w + 12;
       });
       y += 74;
-      b.facts.forEach(function (f) {
+      (b.facts || []).forEach(function (f) {
         g.font = font(22); g.fillStyle = SOFT; g.fillText(f[0], M, y); g.font = font(22, 1); g.fillStyle = INK; g.fillText(String(f[1]), M + 290, y);
         g.fillStyle = RULE; g.fillRect(M, y + 14, 620, 1); y += 46;
       });
@@ -159,5 +159,46 @@
       return new Blob(parts, {type: 'application/pdf'});
     });
   }
-  window.CFGReport = {build: build};
+  /* The candidate's own copy: the same things as result.html and nothing more.
+     Never add the fit band, agent match, assessment, Qualified / Disqualified, comments, notes or contact details here:
+     those are for the team only. Always bilingual, whatever language the team app is set to. */
+  function candidate(name, answers, nbri, agent) {
+    var out = [], add = function (k, t) { out.push({k: k, t: t}); };
+    add('title', name);
+    add('small', 'Your Career Finding Guide results · 你的职涯探索结果');
+    if (agent) add('small', 'Shared with you by ' + agent + ' · 由 ' + agent + ' 分享给你');
+    if (answers) {
+      var s = cfgScore(answers, CFG_ITEMS), top = s.order.slice(0, 3);
+      add('h2', 'Your Holland code · 你的霍兰德代码');
+      out.push({k: 'head', code: s.code, score: s, mark: top.join('')});
+      add('small', 'Your three strongest interest types, in order. They show what kind of work tends to energise you.');
+      add('small', '你最强的三个兴趣类型（依次排列），显示哪类工作较能带给你动力。');
+      top.forEach(function (t, i) {
+        var n = CFG_NAMES[t], p = CFG_PUBLIC[t];
+        add('h3', (i + 1) + '. ' + n[0] + ' (' + t + ') ' + n[1]);
+        add('p', p[0]); add('p', p[1]);
+        out.push({k: 'small', t: [['Careers people like you often enjoy: ', true], [p[2], false]]});
+        out.push({k: 'small', t: [['与你相似的人常喜欢的职业：', true], [p[3], false]]});
+        out.push({k: 'gap'});
+      });
+      add('small', 'This shows your interests and how you see your strengths. It is not a test you pass or fail.');
+      add('small', '这反映你的兴趣和你如何看待自己的强项，并不是考试，没有及格或不及格。');
+    }
+    var w = nbri ? nbriSummary(nbri) : null;
+    if (w) {
+      add('h2', 'What matters most to you · 对你最重要的事');
+      w.rows.forEach(function (r) {
+        out.push({k: 'p', t: [['#' + r.rank + ' ' + r.label[0] + (r.label[1] !== r.label[0] ? ' ' + r.label[1] : '') + '  ', true],
+          ['Today 现在 ' + r.cur + ' / 10 → Your ideal 你的理想 ' + r.ideal + ' / 10', false]]});
+        out.push({k: 'bar', cur: r.cur, ideal: r.ideal});
+        if (r.ten) add('small', '“' + r.ten + '”');
+        out.push({k: 'gap'});
+      });
+      add('small', 'The gap between today and your ideal is worth talking about. Your next conversation can start there.');
+      add('small', '现在与理想之间的差距值得好好聊聊，下一次对谈可以从这里开始。');
+    }
+    return out;
+  }
+  window.CFGReport = {build: build, candidate: candidate};
+
 })();
